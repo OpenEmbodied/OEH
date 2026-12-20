@@ -32,6 +32,9 @@ ROUTES = [("first", ["overview", "invariants", "admission", "world-log"]),
           ("algorithm", ["brains", "protocol", "rules"]),
           ("body", ["adapters", "protocol", "kernel"])]
 
+# the public repository the pages are written from
+CODE_URL = "https://github.com/OpenEmbodied/OEH"
+
 # counted on the repository this atlas ships in
 STATS = [("8", "crates"), ("16", "rules"), ("37", "methods"), ("797", "tests")]
 
@@ -42,7 +45,7 @@ EN = {
     "eyebrow": "OpenEmbodied Harness &middot; atlas",
     "lede": "OEH is a runtime governance kernel for embodied agents. It sits above a robot's low-level bus and below whatever algorithm decides what to do. The algorithm proposes. The kernel decides whether the motion runs, holds it on a lease while it does, and records every step in one log.",
     "stats": {"crates": "Rust crates", "rules": "admission rules", "methods": "boundary methods", "tests": "kernel tests"},
-    "snapshot": "workspace version 0.1.2 &middot; Apache-2.0",
+    "snapshot": "workspace version 0.1.2 &middot; Apache-2.0", "code": "Code: ",
     "progress": "{n} of {total} pages written &middot; ",
     "map_label": "Concentric map of OpenEmbodied Harness. The four invariants sit at the centre. The inner ring is the governance core: admission, rules and the world log. The outer ring holds the seams: brains at the top, where algorithms attach; adapters at the bottom, where the low-level bus attaches; the boundary protocol and kernel assembly at the sides.",
     "above": ("ALGORITHMS", "learned policies, language-model agents, planners"),
@@ -101,7 +104,7 @@ ZH = {
     "eyebrow": "OpenEmbodied Harness &middot; 图谱",
     "lede": "OEH 是面向具身智能体的运行时治理内核。它位于机器人底层总线之上、决定做什么的算法之下。算法提议；内核决定这个动作能不能执行，执行期间用租约约束它，并把每一步记进同一份日志。",
     "stats": {"crates": "个 Rust crate", "rules": "条准入规则", "methods": "个边界方法", "tests": "个内核测试"},
-    "snapshot": "工作区版本 0.1.2 &middot; Apache-2.0",
+    "snapshot": "工作区版本 0.1.2 &middot; Apache-2.0", "code": "代码：",
     "progress": "已写完 {n} / {total} 页 &middot; ",
     "map_label": "OpenEmbodied Harness 的同心圆地图。圆心是四条不变式。内圈是治理核心：准入、规则和世界日志。外圈是接缝：上方是脑，算法从这里接入；下方是适配器，底层总线从这里接入；两侧是边界协议和内核装配。",
     "above": ("算法", "学习型策略、语言模型智能体、规划器"),
@@ -294,7 +297,7 @@ def build(T):
   <h1>{esc(T["title"])}</h1>
   <p class="lede">{esc(T["lede"])}</p>
   <ul class="stats">{stats}</ul>
-  <p class="snapshot">{progress}{T["snapshot"]}</p>
+  <p class="snapshot">{progress}{T["snapshot"]} &middot; {T["code"]}<a href="{CODE_URL}">{CODE_URL.split("//")[1]}</a></p>
 </header>
 <div class="mapwrap">
   <div class="map">
