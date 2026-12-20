@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rule catalogue</title>
+<meta name="claude:search" content="Reference for the sixteen admission rules that ship in OpenEmbodied Harness (OEH). Covers the Rule trait, chain order, required rules, how a rule is registered as a plugin and how to write one, then each rule with what it reads, when it returns Allow, Ask or Deny, its configuration keys and defaults, and which rules rewrite parameters. Ends with a table of which bundle activates which rule.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="rules.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="control">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Governance</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="rules.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Governance</span>
+  <h1>Rule catalogue</h1>
+  <p class="lede">A rule is one small check on a proposal. The admission chain runs every active rule in order and keeps the tightest answer. Sixteen rules ship, one file and one plugin each. A profile chooses which of them are active and how they are configured; this page lists what each one reads, when it refuses, and what its settings are.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-admission/src/rules/</code><code>crates/oeh-admission/src/verdict.rs</code><code>crates/oeh-admission/src/admission.rs</code><code>crates/oeh-admission/tests/</code><code>bundles/</code><code>profiles/</code></div>
+
+  <h2>The Rule trait and the chain</h2>
+  <p>Every rule implements the trait <code>Rule</code> in <code>crates/oeh-admission/src/verdict.rs</code>. Its required method is <code>evaluate(&amp;self, params: &amp;mut Value, ctx: &amp;RuleCtx, incoming: Verdict) -&gt; Verdict</code>, next to <code>name()</code>. A second method, <code>evaluate_detailed</code>, defaults to calling <code>evaluate</code>. A rule overrides it to return an audit note along with its verdict. The note goes into the trace and never into <code>params</code>.</p>
+  <p><code>RuleCtx</code> is a read-only snapshot taken once per evaluation: kernel time, the FSM state, the distilled state map, the capability spec of the proposal, and whether the emergency stop is engaged. Helpers <code>value</code>, <code>f64</code>, <code>bool</code> and <code>age_ns</code> read one state key. The verdict is <code>Allow</code>, <code>Ask { reason }</code> or <code>Deny { reason }</code>, ranked 0, 1, 2 by <code>Verdict::rank</code>.</p>
+  <figure>
+    <svg viewBox="0 0 880 215" role="img" aria-label="The verdict and the parameters pass from the initial verdict through rule 1, rule 2 and on to rule n, then become the final verdict. A panel below shows what the chain does around each rule: it copies the parameters, runs the rule inside a panic guard, turns a panic into Deny, turns a looser verdict into Deny with a tamper record, and undoes parameter edits made while the incoming verdict was already Deny.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="20" y="30" width="140" height="48" rx="8"/>
+        <rect x="200" y="30" width="100" height="48" rx="8"/>
+        <rect x="340" y="30" width="100" height="48" rx="8"/>
+        <rect x="480" y="30" width="60" height="48" rx="8"/>
+        <rect x="580" y="30" width="100" height="48" rx="8"/>
+        <rect x="720" y="30" width="140" height="48" rx="8"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="90" y="50">Initial verdict</text><text x="90" y="67" font-size="11">Allow, or Ask</text>
+        <text x="250" y="58">Rule 1</text><text x="390" y="58">Rule 2</text><text x="510" y="58">...</text><text x="630" y="58">Rule n</text>
+        <text x="790" y="50">Final verdict</text><text x="790" y="67" font-size="11">and final params</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M160 54H198"/><path d="M300 54H338"/><path d="M440 54H478"/><path d="M540 54H578"/><path d="M680 54H718"/>
+        <path d="M390 80V118" stroke-dasharray="3 4"/>
+      </g>
+      <rect x="170" y="120" width="440" height="82" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-control) 8%, var(--surface));stroke:var(--l-control)"/>
+      <g font-size="12" fill="currentColor">
+        <text x="186" y="142" font-weight="600">Around every rule</text>
+        <text x="186" y="160">Copy params, then run the rule inside a panic guard.</text>
+        <text x="186" y="177">A panic, or a verdict looser than incoming, becomes Deny.</text>
+        <text x="186" y="194">Param edits made while incoming is already Deny are undone.</text>
+      </g>
+    </svg>
+    <figcaption>One rule's place in the chain. The same verdict and params pass from rule to rule. The chain, not the rule, enforces the three checks in the panel.</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>Order.</strong> Rules are evaluated in the order they were registered with <code>Admission::register_rule</code>. A plugin that has not activated (for example one whose predictor is missing) is not on the chain at all.</div></li>
+    <li><div><strong>Tighten only.</strong> A rule returns either <code>incoming</code> or something tighter. Rules do this through two helpers in <code>rules/mod.rs</code>: <code>tighten</code> keeps the tighter of two verdicts and <code>deny</code> is the shorthand for tightening to a Deny. When two verdicts are equally tight the upstream reason stays, so the first rule to object owns the explanation.</div></li>
+    <li><div><strong>What "Allow" means here.</strong> A rule has no way to grant. When it has no objection it returns <code>incoming</code>. The chain ends in Allow only if it started in Allow and no rule objected.</div></li>
+    <li><div><strong>Tamper and panic.</strong> A looser verdict is replaced by <code>Deny</code>, the trace entry is marked <code>tamper</code>, and <code>safety/tamper_attempt</code> is logged. A rule that panics is replaced by <code>Deny</code> with its param edits discarded.</div></li>
+    <li><div><strong>Trace.</strong> Each rule leaves a <code>RuleTrace</code> with incoming and outgoing verdicts, a <code>clamped</code> before-and-after record if it changed params, and its optional <code>detail</code>. The trace is written to <code>act/admitted</code> or <code>act/refused</code>.</div></li>
+  </ol>
+  <p>Two habits hold across all sixteen files. Each rule has a private <code>Config</code> with <code>deny_unknown_fields</code>, so a misspelled key is a start-up error. And an unreadable input (missing key, wrong type, <code>null</code>, <code>NaN</code>) is treated as the worst case: the rule refuses instead of guessing. The one deliberate exception is <code>rule-scene</code>, where <code>null</code> distance means nothing in view.</p>
+
+  <h2>Required rules</h2>
+  <p>The <code>admission</code> row takes <code>required_rules</code>, a list of rule ids (empty by default). <code>evaluate_chain</code> uses it to pick the starting verdict.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Situation</th><th>Starting verdict</th></tr></thead>
+    <tbody>
+      <tr><td>No rule is registered</td><td><span class="v v-ask">Ask</span> <code>no rules registered</code></td></tr>
+      <tr><td>A rule named in <code>required_rules</code> is not on the chain</td><td><span class="v v-ask">Ask</span> <code>missing required rules: ...</code> with the missing ids listed</td></tr>
+      <tr><td>Every required rule is present</td><td><span class="v v-allow">Allow</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>The rules that are registered still all run. The starting Ask is only the first <code>incoming</code>, so a later rule can still tighten it to Deny, and nothing can loosen it. An Ask goes to the approver. With no approver, or none that answers within the timeout (20 s by default), it becomes a refusal.</p>
+  <div class="callout inv"><p><strong>Why list every active rule.</strong> A rule that is a row in a bundle but not in <code>required_rules</code> can drop off the chain without a trace if one of its dependencies goes away. <code>rule-dryrun</code> is the clear case: without a predictor it stays Pending, and only its entry in <code>required_rules</code> turns that into "every proposal needs approval". In every shipped bundle the list matches the rule rows exactly.</p></div>
+
+  <h2>Registering and writing a rule</h2>
+  <p>A rule is a plugin whose only job is to put a <code>Rule</code> on the admission chain. There are three parts, shown here with <code>rule-whitelist</code>, the smallest rule that ships (<code>crates/oeh-admission/src/rules/whitelist.rs</code>).</p>
+  <pre><code>pub const NAME: &amp;str = "rule-whitelist";
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    #[serde(default)]
+    allowed: Vec&lt;String&gt;,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WhitelistRule { pub allowed: Vec&lt;String&gt; }
+
+impl From&lt;Config&gt; for WhitelistRule {
+    fn from(c: Config) -&gt; Self { Self { allowed: c.allowed } }
+}
+
+impl Rule for WhitelistRule {
+    fn name(&amp;self) -&gt; &amp;str { NAME }
+    fn evaluate(&amp;self, _params: &amp;mut Value, ctx: &amp;RuleCtx, incoming: Verdict) -&gt; Verdict {
+        let cap = ctx.spec.name.as_str();
+        if self.allowed.iter().any(|a| a == cap) {
+            incoming
+        } else {
+            deny(incoming, format!("capability `{cap}` is not whitelisted"))
+        }
+    }
+}
+
+pub struct WhitelistRulePlugin;
+
+impl Plugin for WhitelistRulePlugin {
+    fn manifest(&amp;self) -&gt; Manifest {
+        Manifest::new(NAME).inject(&amp;["admission"])
+    }
+    fn apply(&amp;self, ctx: &amp;Ctx, config: &amp;Value) -&gt; Result&lt;(), PluginError&gt; {
+        let cfg: Config = if config.is_null() { Config::default() } else { ctx.parse_config(config)? };
+        let adm = ctx.get::&lt;Admission&gt;("admission")?;
+        ctx.on_dispose(adm.register_rule(Arc::new(WhitelistRule::from(cfg))));
+        Ok(())
+    }
+}
+
+inventory::submit! { PluginFactory { id: NAME, build: || Box::new(WhitelistRulePlugin) } }</code></pre>
+  <ol class="steps">
+    <li><div><strong>The rule.</strong> A struct whose fields are its settings, plus an <code>impl Rule</code>. Return <code>incoming</code> when there is no objection and <code>deny(...)</code> or <code>tighten(...)</code> otherwise. A rule that needs to mention more than a reason in the audit log overrides <code>evaluate_detailed</code>.</div></li>
+    <li><div><strong>The plugin.</strong> <code>manifest()</code> injects <code>admission</code>. <code>apply()</code> parses the config, registers the rule and hands the returned disposer to <code>ctx.on_dispose</code>, so the rule leaves the chain when the plugin is revoked.</div></li>
+    <li><div><strong>The registration.</strong> <code>inventory::submit!</code> adds a <code>PluginFactory</code> at compile time. Add <code>pub mod</code> for the file in <code>rules/mod.rs</code>. To use the rule, add a row <code>- { id: rule-whitelist, config: { allowed: [...] } }</code> to a bundle or profile and add the id to <code>required_rules</code>.</div></li>
+  </ol>
+  <p>Keep a new rule cheap, because the chain is rechecked every <code>recheck_ms</code> (200 ms by default) while a motion runs, and only a Deny interrupts it. Test it by building the rule struct directly with a hand-made <code>RuleCtx</code>, as <code>tests/rules.rs</code> and <code>tests/arx_rules.rs</code> do, and add a "never loosens" case.</p>
+
+  <h2>Rules shared by every bundle</h2>
+  <p>Five rules appear in every bundle that has a rule chain. They answer generic questions: is this capability allowed on this machine, is the robot in a state that can move, which mode is this run in, how large may the numbers be, and is the emergency stop down.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rule</th><th>Reads</th><th>Verdicts</th><th>Config (default)</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-whitelist</code></td>
+        <td>Capability name</td>
+        <td><span class="v v-deny">Deny</span> when the name is not in <code>allowed</code>. Otherwise passes incoming.</td>
+        <td><code>allowed</code> (empty list, which denies everything)</td>
+      </tr>
+      <tr>
+        <td><code>rule-fsm</code></td>
+        <td>FSM state in <code>RuleCtx</code>, capability class and name</td>
+        <td><span class="v v-deny">Deny</span> a motion capability unless the FSM is <code>STANDING</code>, <code>ENGAGED</code> or <code>ACTING</code>. <span class="v v-deny">Deny</span> <code>recover</code> unless the FSM is <code>EMERGENCY_STOP</code> or <code>FAULT</code>.</td>
+        <td>none</td>
+      </tr>
+      <tr>
+        <td><code>rule-run-mode</code></td>
+        <td>Capability class</td>
+        <td>Motion only. <code>observe</code>: <span class="v v-deny">Deny</span>. <code>confirm</code>: <span class="v v-ask">Ask</span>. <code>active</code>: passes incoming. Other classes pass.</td>
+        <td><code>mode</code> (<code>observe</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-clamp</code></td>
+        <td>Top-level numeric params of the capability</td>
+        <td>Never changes the verdict. Rewrites params.</td>
+        <td><code>envelopes</code> (empty map): capability, then parameter, then <code>[min, max]</code></td>
+      </tr>
+      <tr>
+        <td><code>rule-estop</code></td>
+        <td><code>estop_engaged</code> in <code>RuleCtx</code>, capability <code>risk_level</code></td>
+        <td><span class="v v-deny">Deny</span> any capability whose risk level is above <code>none</code> while the stop is engaged.</td>
+        <td>none</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p><strong><code>rule-whitelist</code>.</strong> The operator's static statement of what this machine may do today. The list replaces, it never merges, when a profile patches the row.</p>
+  <p><strong><code>rule-fsm</code>.</strong> It keeps its own copy of the "may move" test because the context carries only a snapshot of the FSM. The built-in <code>recover</code> capability is the way back from an emergency stop, which is why it is guarded by FSM state and not left open.</p>
+  <p><strong><code>rule-run-mode</code>.</strong> The default is <code>observe</code>, so a forgotten setting leaves the robot still. Speech, queries and <code>stop</code> are not touched. The bundle <code>unitree-real.yaml</code> sets <code>confirm</code>, and every other bundle sets <code>active</code>.</p>
+  <p><strong><code>rule-clamp</code>.</strong> It touches only parameters the proposal already contains, and only for capabilities listed in <code>envelopes</code>. It does not add missing parameters. A reversed pair such as <code>[3, 1]</code> is read as <code>[1, 3]</code> and a <code>NaN</code> bound skips the parameter. It walks top-level keys only, so it cannot reach the nested per-arm objects of the arm capabilities. The rewritten params are checked again against the capability's own schema.</p>
+  <p><strong><code>rule-estop</code>.</strong> The engaged flag is computed by the admission service: the <code>estop_flag</code> file exists (<code>./run/estop</code> in most shipped bundles, <code>/tmp/oeh_estop</code> when not configured) or the <code>estop</code> state register is true. The rule does no I/O of its own. Capabilities with risk <code>none</code> (<code>say</code>, <code>ask_human</code>, <code>stop</code>) still pass.</p>
+
+  <h2>Locomotion and perception rules</h2>
+  <p>These four are in the G1 bundles (<code>base</code>, <code>unitree-sim</code>, <code>unitree-real</code>) and in the <code>dev-*</code> bundles. They read state that distillers write: stream freshness, posture, and what the ground scene looks like.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rule</th><th>Reads</th><th>Verdicts</th><th>Config (default)</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-watchdog</code></td>
+        <td><code>last_frame_t_kernel.&lt;stream&gt;</code>, kernel time</td>
+        <td>Motion only. <span class="v v-deny">Deny</span> when a listed stream has no frame time or its last frame is older than the limit.</td>
+        <td><code>streams</code>: stream to max age in seconds (<code>lowstate: 0.5</code>, <code>head_rgb: 2.0</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-pose</code></td>
+        <td><code>gravity_proj_z</code></td>
+        <td>Motion only. <span class="v v-deny">Deny</span> when the value is missing, not finite, or above the limit.</td>
+        <td><code>min_gravity_z</code> (<code>-0.85</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-scene</code></td>
+        <td><code>clear_path</code>, <code>nearest_obstacle_m</code>, <code>nearest_person_m</code></td>
+        <td>For motion caps: <span class="v v-deny">Deny</span> if the path is not clear or unknown, or an obstacle or person is within range. For gesture caps: <span class="v v-deny">Deny</span> if a person is within range.</td>
+        <td><code>obstacle_m</code> (<code>0.6</code>), <code>person_m</code> (<code>0.8</code>), <code>gesture_person_m</code> (<code>0.5</code>), <code>motion_caps</code> (<code>walk, approach, turn</code>), <code>gesture_caps</code> (<code>gesture, static_pose</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-dryrun</code></td>
+        <td>Predictor service, state keys <code>vx</code>, <code>vy</code>, <code>wz</code>, the scene distances, the proposal's command and <code>duration_s</code></td>
+        <td>Motion only. <span class="v v-ask">Ask</span> when the predicted trajectory enters the envelope, when the duration is zero, negative or not finite, when a distance is not finite, or when the predictor fails. Never Deny.</td>
+        <td><code>obstacle_m</code> (<code>0.5</code>), <code>person_m</code> (<code>1.0</code>)</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p><strong><code>rule-watchdog</code>.</strong> It compares the frame's own timestamp with the decision time. The register's write time would not do, because the distiller rewrites the register every period and it always looks fresh. The shipped bundles override the default and list only <code>lowstate</code>.</p>
+  <p><strong><code>rule-pose</code>.</strong> <code>gravity_proj_z</code> is gravity projected on the body z axis, about -1 when upright and closer to 0 as the robot tips. A missing value is a Deny, because nobody is watching posture.</p>
+  <p><strong><code>rule-scene</code>.</strong> Three readings of a distance key are kept apart: <code>null</code> means nothing in view and counts as far away, a missing key or a non-number means unknown and is a Deny. <code>clear_path</code> must be the boolean <code>true</code> for a motion cap. Capabilities in neither list pass.</p>
+  <p><strong><code>rule-dryrun</code>.</strong> It hands the proposed command to the predictor (a kinematic extrapolator in the shipped bundles) and reports the first moment the predicted distances cross the limits. The minimum distances go to the audit trace as <code>dryrun</code> detail and not into params. It is the only rule that injects the <code>predictor</code> service, so it stays Pending without one, and that is why it must be in <code>required_rules</code> of any bundle that uses it.</p>
+
+  <h2>Arm manipulation rules</h2>
+  <p>Six rules exist for a two-arm setup and appear only in <code>bundles/robodojo-arx-x5.yaml</code>. The capability names in their defaults (<code>arx_x5_*</code>) come from that arm's plugin. A seventh, <code>rule-eef-target</code>, is a stricter alternative gate that no bundle uses.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rule</th><th>Reads</th><th>Verdicts</th><th>Config (default)</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-mode</code></td>
+        <td>Capability name, its own config</td>
+        <td><span class="v v-deny">Deny</span> a capability in <code>exploration_only</code> when the mode is <code>evaluation</code>. Passes everything in <code>exploration</code>.</td>
+        <td><code>mode</code> (<code>evaluation</code>), <code>exploration_only</code> (<code>arx_x5_reset</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-step-reserve</code></td>
+        <td><code>native_steps_remaining</code></td>
+        <td>Motion only, skipping <code>exempt</code>. <span class="v v-deny">Deny</span> when the register is unknown, not an integer, negative, or below the reserve.</td>
+        <td><code>reserve_steps</code> (<code>120</code>), <code>exempt</code> (<code>arx_x5_return_to_start</code>, <code>arx_x5_wait</code>, <code>arx_x5_reset</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-carry-speed</code></td>
+        <td><code>holding.left</code>, <code>holding.right</code>, param <code>speed</code></td>
+        <td><span class="v v-deny">Deny</span> when either holding register is not a boolean. Otherwise only rewrites params.</td>
+        <td><code>caps</code> (<code>arx_x5_move_eef</code>, <code>arx_x5_move_relative</code>), <code>max_carry_speed</code> (<code>0.4</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-hold-no-rotation</code></td>
+        <td><code>holding.*</code>, <code>eef_position.&lt;arm&gt;</code>, <code>eef_quaternion.&lt;arm&gt;</code>, per-arm params <code>drot_rotvec</code>, <code>dyaw_deg</code>, <code>quaternion_wxyz</code>, <code>position</code>, <code>dx</code>, <code>dy</code>, <code>dz</code></td>
+        <td>While holding: <span class="v v-deny">Deny</span> a rotation above the limit, an unreadable field or register, a null arm, or an arm that mixes <code>position</code> with <code>dx/dy/dz</code>. Otherwise rewrites params.</td>
+        <td><code>caps</code> (same two), <code>max_rot_rad</code> (<code>0.05</code>), <code>max_translation_m</code> (<code>0.03</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-keepout</code></td>
+        <td><code>placement_verified.*</code> (<code>xyz</code>, optional <code>radius_m</code>), <code>eef_position.&lt;arm&gt;</code>, per-arm target params</td>
+        <td><span class="v v-ask">Ask</span> or <span class="v v-deny">Deny</span> (per <code>verdict</code>) when the straight path from the current end effector to the target passes within the radius of a protected point. <span class="v v-deny">Deny</span> when a protected entry or the arm pose cannot be read.</td>
+        <td><code>caps</code> (same two), <code>radius_m</code> (<code>0.10</code>), <code>verdict</code> (<code>ask</code>; only <code>ask</code> or <code>deny</code> are accepted)</td>
+      </tr>
+      <tr>
+        <td><code>rule-finish-gate</code></td>
+        <td>Param <code>status</code>, <code>gripper_cmd.left</code>, <code>gripper_cmd.right</code>, <code>arms_home</code></td>
+        <td><span class="v v-ask">Ask</span> when <code>finish</code> declares success and a gripper command is below the minimum or <code>arms_home</code> is not <code>true</code>. Never Deny.</td>
+        <td><code>cap</code> (<code>arx_x5_finish</code>), <code>min_gripper_cmd</code> (<code>0.8</code>)</td>
+      </tr>
+      <tr>
+        <td><code>rule-eef-target</code></td>
+        <td>Registers <code>eef.pose</code> and its age; params <code>position</code>, <code>quaternion_wxyz</code>, <code>gripper_close</code>, <code>steps</code></td>
+        <td>Only for capability <code>eef_target</code>. <span class="v v-deny">Deny</span> when the pose is missing, invalid or stale, the params are malformed or <code>steps</code> is outside 1 to 5, or the target is more than 5 cm or 0.35 rad from the pose. Never clamps.</td>
+        <td><code>adapter_source</code> (required, must start with <code>rpc:</code>), <code>max_age_s</code> (required, finite and positive); no defaults</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p><strong><code>rule-mode</code>.</strong> Exploration and evaluation are two profiles, not a runtime switch. The rule reads nothing from state. In <code>robodojo-eval.yaml</code> it keeps <code>evaluation</code> from the bundle, and <code>robodojo-explore.yaml</code> patches it to <code>exploration</code>. The plugin refuses to start on any other mode string.</p>
+  <p><strong><code>rule-step-reserve</code>.</strong> The reserve keeps enough native steps for the arms to return home. The rule is gated on class <code>motion</code>, so the <code>control</code>-class <code>finish</code> capability is outside it already and must not be added to <code>exempt</code>.</p>
+  <p><strong><code>rule-carry-speed</code>.</strong> When either hand holds something, a <code>speed</code> above <code>max_carry_speed</code> is rewritten down to it. It adds no <code>speed</code> if the proposal had none. Both holding registers must be booleans: <code>null</code> means unknown and is a Deny.</p>
+  <p><strong><code>rule-hold-no-rotation</code>.</strong> It runs two passes on purpose. The first pass is read-only and denies on any problem, so params stay untouched. Only then does the second pass scale an over-long translation down to <code>max_translation_m</code> along its own direction. Relative moves have their <code>dx</code>, <code>dy</code>, <code>dz</code> scaled, and absolute moves get a new <code>position</code> computed from the current pose. The order matters because the chain keeps an edit made by a rule that later denies, and would log a clamp for a step that never ran.</p>
+  <p><strong><code>rule-keepout</code>.</strong> The test is the distance from a protected point to the line segment of the move, not to its end point, so a path that grazes a placed object is caught even when both ends are far away. Protected points come from every state key beginning <code>placement_verified.</code>. With none, the rule passes. The bundle uses <code>deny</code>, and the explore profile patches it to <code>ask</code>.</p>
+  <p><strong><code>rule-finish-gate</code>.</strong> A failed or abandoned finish is never gated, so an episode can always be closed. The tightest answer is Ask on purpose: the approver in the profile decides, and in an evaluation profile <code>approval-auto</code> with <code>allow: false</code> turns that Ask into a refusal.</p>
+  <p><strong><code>rule-eef-target</code>.</strong> Its plugin does more than register a rule. It injects <code>world-log</code>, <code>state</code> and <code>fsm</code>, listens to events from the configured adapter source only, and writes <code>eef.pose</code>, <code>env.step</code>, <code>env.remaining_steps</code> and <code>task.instruction</code> into state. On the first valid pose it moves the FSM from <code>BOOT</code> to <code>STANDING</code>. The limits (5 cm, 0.35 rad, 1 to 5 steps) are constants in the file, not settings.</p>
+
+  <h2>Who rewrites parameters</h2>
+  <p>The comment at the top of <code>rule-clamp</code> calls it the only rule on the chain that edits params. The code disagrees: three rules rewrite params.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rule</th><th>What it rewrites</th><th>Also changes the verdict</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-clamp</code></td>
+        <td>Top-level numeric params, into the configured <code>[min, max]</code></td>
+        <td>No</td>
+      </tr>
+      <tr>
+        <td><code>rule-carry-speed</code></td>
+        <td><code>speed</code>, down to <code>max_carry_speed</code> while holding</td>
+        <td>Deny when the holding registers are unknown</td>
+      </tr>
+      <tr>
+        <td><code>rule-hold-no-rotation</code></td>
+        <td>Per-arm translation (<code>dx/dy/dz</code> or <code>position</code>), scaled to <code>max_translation_m</code> while holding</td>
+        <td>Deny on rotation or unreadable input</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p>All the others take <code>params</code> as <code>&amp;mut Value</code> but leave it alone. The chain compares params before and after each rule and records a changed pair as <code>clamped</code>, which surfaces as <code>act/clamped</code>. If the verdict arriving at a rule is already Deny, its edits are undone. The edited params are then validated once more against the capability's schema, so a rewrite that produces an invalid value becomes a refusal at the <code>rules</code> stage.</p>
+
+  <h2>Rule by bundle</h2>
+  <p>A mark means the bundle has a row for the rule. Each of these rules is also in that bundle's <code>required_rules</code>. The profiles in <code>profiles/</code> either use one bundle whole or, for <code>g1-mock</code> and <code>g1-sim-scripted</code>, use <code>base</code> and add an approver.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Rule</th><th>base</th><th>unitree-sim</th><th>unitree-real</th><th>dev-native</th><th>dev-mock</th><th>dev-mock-rpc</th><th>dev-adapter</th><th>robodojo-arx-x5</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-whitelist</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-fsm</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-run-mode</code></td>
+        <td>active</td>
+        <td>active</td>
+        <td>confirm</td>
+        <td>active</td>
+        <td>active</td>
+        <td>active</td>
+        <td>active</td>
+        <td>active</td>
+      </tr>
+      <tr>
+        <td><code>rule-estop</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-clamp</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-watchdog</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-pose</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-scene</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-dryrun</code></td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-mode</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-step-reserve</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-carry-speed</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-hold-no-rotation</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-keepout</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-finish-gate</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>yes</td>
+      </tr>
+      <tr>
+        <td><code>rule-eef-target</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td>Rows / required</td>
+        <td class="num">9 / 9</td>
+        <td class="num">9 / 9</td>
+        <td class="num">9 / 9</td>
+        <td class="num">9 / 9</td>
+        <td class="num">8 / 8</td>
+        <td class="num">8 / 8</td>
+        <td class="num">8 / 8</td>
+        <td class="num">11 / 11</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p>The table supports the grouping used above. Five rules are common to every bundle. Four more (<code>watchdog</code>, <code>pose</code>, <code>scene</code>, <code>dryrun</code>) belong to the G1 bundles and the <code>dev-*</code> bundles that imitate them, and <code>dryrun</code> needs the <code>predict-kinematic</code> row, which only four bundles carry. The arm bundle swaps those four for six arm rules. Settings differ by bundle too: the <code>rule-clamp</code> envelope for <code>walk</code> is wider in <code>base</code>, <code>unitree-*</code> and <code>dev-adapter</code> than in the <code>dev-mock*</code> and <code>dev-native</code> bundles, and the arm bundle clamps the arm capabilities instead.</p>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>The pipeline around the chain.</span></a>
+    <a class="o" href="invariants.html"><b>The four invariants</b><span>Rules can only tighten.</span></a>
+    <a class="s" href="kernel.html"><b>Kernel assembly</b><span>How rule rows are chosen and patched by a profile.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+# G1 的公共内核：数据面 + 蒸馏器 + 预测器三件套 + 准入的九条规则 + 一条 UDS 边界。
+#
+# 这一份**没有脑**、**没有机器人**、**没有审批端**，三件都是有意缺的：
+# - 没有 `mock-stream` / `mock-executor`：`lowstate` / `head_rgb` / `usb_rgb` 三条流和
+#   八条能力由进程外的 `python/oeh-adapter-unitree` 通过 `plugin/register` 挂上来，
+#   `obs/detections` 由 `python/oeh-distill-vision` 发。适配器连上来之前这个世界里没有
+#   lowstate：FSM 停在 BOOT，`distill-watchdog` 一直报 `health/stale`，`rule-watchdog`
+#   把每一次 motion 提案都拒掉。这不是启动竞态，是 fail-closed 的本意——没人告诉内核
+#   机器人是什么姿态时，机器人不许动。
+# - 没有 `approval-auto`：`Ask` 由 `python/oeh-console`（`approval/attach`）回答。一台
+#   会动的机器人上"无人值守自动放行"必须是一个写出来的决定，所以它只出现在
+#   `profiles/g1-mock.yaml` 的 patch 里，不在任何真机路径上。
+# - 没有 `brain-native`：脑那两行在 `bundles/unitree-sim.yaml` / `unitree-real.yaml`
+#   里，因为"用哪个模型"正是 sim / 真机 / 本机 mock 三者唯一该不一样的地方。
+#   脑那一行仍然建议排在最后，但不再是硬约束：`brain-native` 的工具表在每个 turn 开头
+#   按能力面的代号对一次账（`Projection`），排在前面只影响第一个 turn 之前的那一份。
+#
+# 行序有两条硬约束（`settle` 按行序在同一轮里激活依赖已满足的行）：
+#   `frame-store` 在 `admission` 前、`predict-kinematic` 在 `distill-surprise` /
+#   `rule-dryrun` 前。
+- { id: clock }
+# 每次 run 一个 `run-<boot_unix_ms>` 目录；`rpc-server` 拿它的名字当帧通道的 run_tag，
+# 而 iceoryx2 的服务名是机器全局的——两个内核共用一个命名空间就会互相收到对方的帧。
+# `retain` 是**内存**环的条数（落盘不受它管，`log/replay` 读的是段文件）。默认 4096
+# 在这套 profile 上只够 ~5.7 分钟：`oeh-distill-vision` 的 sidecar 每一拍都发一条
+# `obs/detections`（12 Hz 设计值 → 4096/12 ≈ 341 s）。一个闲了比这更久的脑，它的游标
+# 会滑出窗口，于是每次醒来都先吃一条 `brain/cursor{reset:true}`；`log/tail` 的回填
+# （上限 1024 条）更只覆盖 ~85 秒。32768 是同一个算式下的 ~45 分钟，写在这里和下面
+# `distill-watchdog` 的阈值放一起——它们回答的是同一个问题：这台机器人的"最近"有多久。
+- { id: world-log, config: { dir: ./logs/g1, segment_mb: 16, retain: 32768 } }
+- { id: frame-store, config: { window_s: 2.0 } }
+- { id: state-registry }
+- { id: robot-fsm }
+# `head_rgb` 的 2.0 s 比 `lowstate` 的 0.5 s 宽得多：相机是 20 Hz 的源，而一次
+# CPU 上的 YOLO 推理就要一百多毫秒，按控制率的尺度判它过期只会一直报假的 stale。
+- { id: distill-watchdog, config: { streams: { lowstate: 0.5, head_rgb: 2.0 }, period_ms: 50 } }
+- { id: distill-fsm, config: { stream_id: lowstate } }
+- { id: distill-ground }
+# 默认是 `/tmp/oeh_estop`：开发机上真有这么一个文件的话每次提案都会被 `rule-estop`
+# 拦下。写进仓库的 `./run/estop`，和 `admission.estop_flag` 是同一个路径（两处不一致 =
+# 一边看见急停、另一边没看见）。
+- { id: distill-estop, config: { flag_path: ./run/estop } }
+# `turn_timeout_ms` 是 fail-closed 链的最后一道：脑自己的 `step_timeout_ms`（一次模型
+# 调用 + 它那批工具）之上，再由内核强制收掉跑过头的 turn。写明而不是吃默认值。
+- { id: brains, config: { session_dir: ./logs/sessions, turn_timeout_ms: 60000 } }
+- { id: predict-kinematic }
+- { id: distill-surprise, config: { period_ms: 100, err_threshold_m: 0.3 } }
+- { id: admission, config: { required_rules: [rule-whitelist, rule-fsm, rule-run-mode, rule-watchdog, rule-pose, rule-clamp, rule-scene, rule-estop, rule-dryrun], estop_flag: ./run/estop } }
+# `allowed` 是运维的静态声明：这十一个名字在适配器连上来之前就列在这里是合法的。前八
+# 条是适配器 manifest 的八条能力（`g1_brain` 的技能目录），后三条是内核自带的通道
+# （`admission` 行无条件注册 `say`/`ask_human`/`ask_slow_brain`/`stop`/`recover`）。
+# `recover` 在表里，而它曾经不在：它是 `EMERGENCY_STOP → RECOVERING → STANDING` 这条
+# 边**唯一**的驱动者（`oeh-distill/src/fsm_driver.rs` 只驱动 `FAULT → RECOVERING`），
+# 所以少了它，一次急停就是一扇单向门——删掉 `./run/estop` 只会让 `rule-estop` 和 estop
+# 寄存器放行，FSM 原地不动，`rule-fsm` 从此拒掉每一条 motion，直到进程重启。
+# 它是 `RiskLevel::High`：在 `rule-run-mode: confirm` 的真机 profile 上，它本来就要先
+# 过一个人的 `Ask` 才跑得起来——那正是这条能力该有的闸门。
+- { id: rule-whitelist, config: { allowed: [walk, turn, gesture, static_pose, stop, release_arms, say, look_at, ask_human, ask_slow_brain, recover] } }
+- { id: rule-fsm }
+- { id: rule-run-mode, config: { mode: active } }
+- { id: rule-watchdog, config: { streams: { lowstate: 0.5 } } }
+- { id: rule-pose }
+# 包络照 `oeh_adapter_unitree/manifest.py` 里那两份 schema 的范围，一个数都不差：脑被
+# 告知能走 60 s，链上却夹成 2 s 的话，日志里会出现一条自己没提过的提案参数，而脑无从
+# 知道为什么。改那边的 schema 就要改这里。
+- { id: rule-clamp, config: { envelopes: { walk: { vx: [-0.3, 0.3], vy: [-0.1, 0.1], wz: [-0.4, 0.4], duration_s: [0.2, 60.0] }, turn: { yaw_deg: [-180.0, 180.0] } } } }
+- { id: rule-dryrun }
+- { id: rule-scene }
+- { id: rule-estop }
+# ws 默认就不开（一条 TCP 连接上没有 `SO_PEERCRED` 可言，真要开还得连
+# `ws_allow_unauthenticated: true` 一起写）。UDS 绑完立刻 chmod 0600，accept 之后再按
+# `SO_PEERCRED` 查一遍 uid 白名单。路径由 `OEH_RPC_UDS` 覆盖（`uds` 非 null 时才生效）。
+- { id: rpc-server, config: { uds: ./run/oeh.sock, ws: null } }

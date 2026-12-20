@@ -1,0 +1,64 @@
+# dev-mock-rpc，但**机器人也在进程外**：数据面不再由内核自己伪造，而是由
+# `python/oeh-adapter-unitree` 通过 `plugin/register` 挂上来的流和能力提供。
+#
+# 和 `dev-mock-rpc.yaml` 的差别，每一条都是"把机器人这一侧也交给外面那个进程"：
+# - 去掉 `mock-stream`：`lowstate` 由适配器发。代价写明：适配器没连上来之前，这个世界
+#   里**没有** lowstate——FSM 停在 BOOT，`distill-watchdog` 一直报 `health/stale`，
+#   `rule-watchdog` 把每一次 motion 提案都拒掉。这不是启动竞态，是 fail-closed 的本意：
+#   没人告诉内核机器人是什么姿态时，机器人不许动。测试和 smoke 脚本因此都得先等到
+#   `robot/health` 里 `lowstate` 有帧，再提案。
+#   （`frame-counter`/`distill-fsm`/`distill-watchdog` 订阅一条还不存在的流是合法的：
+#   `FrameStore::subscribe` 把它挂进 pending，流注册上来时再接上。）
+# - 去掉 `mock-executor`：`walk` 由适配器注册。留着它是一场**必然**的撞名——能力注册表
+#   拒绝重名，而一条被拒的能力会让整个 `plugin/register` 失败，于是适配器八条能力一条
+#   都上不了台面。谁提供 `walk` 必须只有一个答案。
+# - `rule-whitelist.allowed` = 适配器 manifest 里的八条（`g1_brain` 的技能目录）。白名单
+#   是运维的静态声明，这八个名字在适配器连上来之前就列在这里是合法的。
+#   注意其中 `say` / `stop` 两条同时也是内核自带的能力（`admission` 行无条件注册
+#   `say`/`ask_human`/`ask_slow_brain`/`stop`/`recover`），两条的归属正好相反：`stop` 由
+#   适配器让出，由内核那个内置实现接着（叫停属于内核）；`say` 反过来由适配器**顶替**
+#   ——内置的 `say` 只是把话写进世界日志，是"还没有机器人接上来"时的兜底，标着
+#   `overridable`，适配器一注册就让位（`capability/overridden`），断连时再接回去
+#   （`capability/restored`）。两件事适配器都会在自己的日志里说清楚。
+# - `rule-clamp.envelopes` 收窄到适配器**广告给脑的那份 schema**：`walk` 的
+#   `vx ±0.3 / vy ±0.1 / wz ±0.4 / duration_s [0.2, 60]`、`turn` 的 `yaw_deg ±180`。
+#   两处数必须一致：脑被告知能走 60 s，链上却夹成 2 s 的话，日志里会出现一条自己没提过
+#   的提案参数，而脑无从知道为什么。
+# - `world-log.dir: ./logs/dev-adapter`：和别的 profile 分开，同时给这次 run 一个唯一的
+#   run 目录名（`run-<boot_unix_ms>`）——`rpc-server` 拿它当帧通道的 `run_tag`，而
+#   iceoryx2 的服务名是机器全局的，两个内核共用一个命名空间就会互相收到对方的帧。
+# - `rpc-server` 只写 `uds`：ws 默认就不开（一条 TCP 连接上没有 `SO_PEERCRED` 可言，真要
+#   开还得连 `ws_allow_unauthenticated: true` 一起写），`peer_uids` 默认只有当前 uid。
+#   UDS 路径由 `OEH_RPC_UDS` 覆盖（`uds` 非 null 时才生效），所以每个测试各用各的 socket。
+# - `admission.estop_flag: ./run/estop`：默认是 `/tmp/oeh_estop`，开发机上真有这么一个
+#   文件的话每次提案都会被 `rule-estop` 拦下（`distill-estop` 的 `flag_path` 同理）。
+# - `approval-auto.allow: true`：链的初始判定是 `Ask`（`admission.required_rules` 是完整
+#   八条），无人值守放行才能让一次提案实打实走完 ask → decision → recheck → admitted →
+#   started → result 整条路。要验真实的审批端时，客户端自己 `approval/attach` 抢过去。
+#
+# `distill-ground` 与 `rule-scene` 照旧留着，并且照旧 fail-closed：没有一条
+# `obs/detections` 之前，`rule-scene` 不知道地面是不是空的，`walk` 一律拒。产 `obs/detections`
+# 的是视觉 sidecar（`python/oeh-distill-vision`），不是适配器——只起适配器的测试得自己
+# 说一句"地面是空的"。
+- { id: clock }
+- { id: world-log, config: { dir: ./logs/dev-adapter, segment_mb: 16 } }
+- { id: frame-store, config: { window_s: 2.0 } }
+- { id: state-registry }
+- { id: robot-fsm }
+- { id: frame-counter, config: { stream_id: lowstate, period_ms: 1000 } }
+- { id: distill-watchdog, config: { streams: { lowstate: 0.5, head_rgb: 2.0 }, period_ms: 50 } }
+- { id: distill-fsm, config: { stream_id: lowstate } }
+- { id: distill-ground }
+- { id: brains, config: { session_dir: ./logs/sessions } }
+- { id: admission, config: { required_rules: [rule-whitelist, rule-fsm, rule-run-mode, rule-watchdog, rule-pose, rule-clamp, rule-scene, rule-estop], estop_flag: ./run/estop } }
+- { id: approval-auto, config: { allow: true } }
+- { id: rule-whitelist, config: { allowed: [walk, turn, gesture, static_pose, stop, release_arms, say, look_at] } }
+- { id: rule-fsm }
+- { id: rule-run-mode, config: { mode: active } }
+- { id: rule-watchdog, config: { streams: { lowstate: 0.5 } } }
+- { id: rule-pose }
+- { id: rule-clamp, config: { envelopes: { walk: { vx: [-0.3, 0.3], vy: [-0.1, 0.1], wz: [-0.4, 0.4], duration_s: [0.2, 60.0] }, turn: { yaw_deg: [-180.0, 180.0] } } } }
+- { id: rule-scene }
+- { id: rule-estop }
+- { id: distill-estop, config: { flag_path: ./run/estop } }
+- { id: rpc-server, config: { uds: ./run/oeh.sock } }

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>准入与执行</title>
+<meta name="claude:search" content="OpenEmbodied Harness 中一条提案如何变成运动，或者被拒绝。内容包括能力及其风险等级、准入链（词汇表检查、单调的规则判定、审批、复查）、唯一的运动槽与抢占、租约与心跳、急停、提案可能以之结束的全部 act/* 事件，以及准入插件的可配置默认值。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="admission.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="control">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>治理</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="admission.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">治理</span>
+  <h1>准入与执行</h1>
+  <p class="lede">脑（brain）从不直接驱动机器人。它把提案交给内核，由准入服务决定这条提案是直接执行、先问人，还是以拒绝告终。运动一旦获准，同一个服务会继续盯着它，并可随时撤销。本页跟踪一条提案，从到达内核直到它的最后一个事件。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-admission/src/admission.rs</code><code>crates/oeh-admission/src/capability.rs</code><code>crates/oeh-admission/src/execution.rs</code><code>crates/oeh-admission/src/verdict.rs</code><code>crates/oeh-admission/src/approval.rs</code><code>crates/oeh-admission/src/builtin/</code><code>crates/oeh-distill/src/estop.rs</code><code>crates/oeh-admission/tests/</code></div>
+
+  <h2>提案与能力</h2>
+  <p><strong>提案</strong>是一个请求：用一组参数运行某个指定的能力。其类型是 <code>Proposal</code>，位于 <code>crates/oeh-kernel/src/proposal.rs</code>。它带有 <code>proposal_id</code>、产生它的 <code>brain_id</code> 和 <code>turn</code>、<code>trace_id</code>、<code>capability</code> 名称以及 <code>params</code>。准入服务把自己安装为内核的 <code>Proposer</code>，所以每个脑的提案都汇到同一个函数 <code>Proposer::propose</code>。之后流水线在自己的任务里运行：脑丢掉返回的 future，也不会中止已经记入日志的提案。</p>
+  <p><strong>能力</strong>是内核可以被要求做的一件事。它的静态描述是 <code>CapabilitySpec</code>：</p>
+  <ul>
+    <li><strong>name</strong>，在注册表中唯一。</li>
+    <li><strong>class</strong>：<code>motion</code>、<code>speech</code>、<code>query</code> 或 <code>control</code>。只有 <code>motion</code> 会用到运动槽、机器人状态机和周期复查。</li>
+    <li><strong>risk_level</strong>：<code>none</code>、<code>low</code>、<code>medium</code> 或 <code>high</code>，有大小顺序，规则可以比较等级。</li>
+    <li><strong>params_schema</strong>：一个小型 JSON schema 子集，由 <code>validate_params</code> 检查。它认识 <code>type</code>、<code>enum</code>、<code>minimum</code>、<code>maximum</code>、<code>required</code>、<code>properties</code> 和 <code>additionalProperties: false</code>。其他关键字被忽略，空 schema 接受任何参数。</li>
+    <li><strong>lease_ttl_s</strong>：执行器最长可以多久不发心跳。进程内 spec 的默认值是 5.0；0 或更小表示没有租约。</li>
+    <li><strong>overridable</strong>：适配器能否接管这个名字。只有内置的 <code>say</code> 设了它。</li>
+  </ul>
+  <p>进程内插件注册一个 spec 和一个 <code>Executor</code>，调用的是 <code>Admission::capabilities().register</code>。内核之外的进程在 <code>plugin/register</code> 中列出自己的能力；内核根据声明的名称、class、风险等级、schema 和 TTL 构建 spec，并忽略插件写下的任何 <code>provider</code> 或 <code>overridable</code>。声明里省略 <code>lease_ttl_s</code> 时按 0.0 处理，即没有租约。已注册的名字会被拒绝，只有一个例外，见<a href="#overrides">默认值与覆盖</a>。</p>
+  <p><code>admission</code> 插件自己注册了五个能力。它们不需要硬件。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>名称</th><th>Class</th><th>风险</th><th>执行器做什么</th></tr></thead>
+    <tbody>
+      <tr><td><code>say</code></td><td>speech</td><td>none</td><td>把 <code>text</code> 原样回显到 <code>act/result</code>。它是唯一可覆盖的：带真实语音的机器人适配器会替换它。</td></tr>
+      <tr><td><code>ask_human</code></td><td>speech</td><td>none</td><td>把 <code>question</code> 原样回显到 <code>act/result</code>。</td></tr>
+      <tr><td><code>ask_slow_brain</code></td><td>query</td><td>none</td><td>追加一个带问题的 <code>brain/ask</code> 事件，截断为 1 KiB。另一个脑按自己的唤醒策略来回答。</td></tr>
+      <tr><td><code>stop</code></td><td>control</td><td>none</td><td>以原因 <code>stop</code> 取消正在运行的运动。</td></tr>
+      <tr><td><code>recover</code></td><td>control</td><td>high</td><td>让机器人状态机从 <code>EMERGENCY_STOP</code> 或 <code>FAULT</code> 经 <code>RECOVERING</code> 回到 <code>STANDING</code>。在其他状态下会失败。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>准入链</h2>
+  <p>每条提案走同一条路径。先写入 <code>act/proposed</code>。之后提案恰好以一个终结事件结束，最后一节列出了这些事件。</p>
+  <figure>
+    <svg viewBox="0 0 880 550" role="img" aria-label="提案的流程。提案先经过词汇表检查，再经过规则链。其中任何一步判定 Deny，都以 act/refused 结束。判定 Allow 则直接进入 act/admitted。判定 Ask 则先审批，再复查，然后进入 act/admitted；这两步中任何一步判定 Deny，都以 act/refused 结束。准入之后，执行以 act/result、act/preempted、act/cancelled 或 act/lease_expired 结束。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="40" y="20" width="200" height="40" rx="6"/>
+        <rect x="40" y="90" width="200" height="40" rx="6"/>
+        <rect x="40" y="160" width="200" height="40" rx="6"/>
+        <rect x="300" y="230" width="200" height="40" rx="6"/>
+        <rect x="300" y="320" width="200" height="40" rx="6"/>
+        <rect x="40" y="400" width="200" height="40" rx="6"/>
+        <rect x="40" y="470" width="200" height="40" rx="6"/>
+      </g>
+      <g stroke-width="1.2" style="fill:var(--sunk);stroke:currentColor">
+        <rect x="600" y="90" width="240" height="40" rx="6"/>
+        <rect x="600" y="155" width="240" height="40" rx="6"/>
+        <rect x="600" y="230" width="240" height="40" rx="6"/>
+        <rect x="600" y="320" width="240" height="40" rx="6"/>
+        <rect x="600" y="410" width="240" height="120" rx="6"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="140" y="45" font-weight="600">提案</text>
+        <text x="140" y="115" font-weight="600">词汇表检查</text>
+        <text x="140" y="185" font-weight="600">规则链</text>
+        <text x="400" y="255" font-weight="600">审批</text>
+        <text x="400" y="345" font-weight="600">复查</text>
+        <text x="140" y="425" font-weight="600">已准入</text>
+        <text x="140" y="490" font-weight="600">执行</text><text x="140" y="504" font-size="11">唯一运动槽，带租约</text>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="720" y="107" class="mono">act/refused</text><text x="720" y="122" font-size="11">阶段 vocabulary</text>
+        <text x="720" y="172" class="mono">act/refused</text><text x="720" y="187" font-size="11">阶段 rules</text>
+        <text x="720" y="247" class="mono">act/refused</text><text x="720" y="262" font-size="11">阶段 approval</text>
+        <text x="720" y="337" class="mono">act/refused</text><text x="720" y="352" font-size="11">阶段 recheck</text>
+      </g>
+      <g font-size="12" fill="currentColor">
+        <text x="620" y="436" class="mono">act/result</text><text x="756" y="436" font-size="11">成功或失败</text>
+        <text x="620" y="458" class="mono">act/preempted</text><text x="756" y="458" font-size="11">新运动抢占</text>
+        <text x="620" y="480" class="mono">act/cancelled</text><text x="756" y="480" font-size="11">stop, fsm, estop</text>
+        <text x="620" y="502" class="mono">act/lease_expired</text><text x="756" y="502" font-size="11">心跳丢失</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M140 60V88"/><path d="M140 130V158"/>
+        <path d="M240 110H598"/>
+        <path d="M240 170H598" style="stroke:var(--deny)"/>
+        <path d="M140 200V398" style="stroke:var(--allow)"/>
+        <path d="M240 190H270V250H298" style="stroke:var(--ask)"/>
+        <path d="M500 250H598" style="stroke:var(--deny)"/>
+        <path d="M400 270V318" style="stroke:var(--allow)"/>
+        <path d="M500 340H598" style="stroke:var(--deny)"/>
+        <path d="M400 360V420H242"/>
+        <path d="M140 440V468"/>
+        <path d="M240 490H598"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="420" y="104" text-anchor="middle">未知能力或参数错误</text>
+        <text x="420" y="164" text-anchor="middle" style="fill:var(--deny)">Deny</text>
+        <text x="150" y="300" style="fill:var(--allow)">Allow</text>
+        <text x="276" y="218" style="fill:var(--ask)">Ask</text>
+        <text x="549" y="244" text-anchor="middle" style="fill:var(--deny)">Deny</text>
+        <text x="408" y="300" style="fill:var(--allow)">已批准</text>
+        <text x="549" y="334" text-anchor="middle" style="fill:var(--deny)">Deny</text>
+        <text x="410" y="408">Allow，或 Ask（act/recheck）</text>
+        <text x="420" y="484" text-anchor="middle">以下列之一结束</text>
+      </g>
+    </svg>
+    <figcaption>准入链。Deny 可能来自规则、审批方（或没有审批方）和复查。复查只存在于 Ask 路径上，因为直接 Allow 刚刚才对照当前世界判定过。</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>词汇表。</strong>能力必须在注册表中，<code>params</code> 必须满足它的 <code>params_schema</code>。否则在任何规则运行之前，结果就是 <code>act/refused</code>，阶段为 <code>vocabulary</code>。<code>proposal_id</code> 已登记为正在运行的提案，也会在这一阶段被拒绝。</div></li>
+    <li><div><strong>快照。</strong>对时钟、机器人状态机的状态、全部提炼状态和急停标志取一次快照。每条规则读到的都是同一时刻。</div></li>
+    <li><div><strong>规则链。</strong>已注册的规则按注册顺序运行。每条规则接收到目前为止的判定，并返回它自己的判定。各条规则的细节见<a href="rules.zh.html">规则目录</a>。</div></li>
+    <li><div><strong>判定。</strong><span class="v v-deny">Deny</span> 让提案以 <code>act/refused</code> 结束，阶段为 <code>rules</code>。<span class="v v-ask">Ask</span> 进入审批。<span class="v v-allow">Allow</span> 进入准入。</div></li>
+    <li><div><strong>准入。</strong>写入带有逐条规则轨迹的 <code>act/admitted</code>，然后开始执行。</div></li>
+  </ol>
+
+  <h3>单调的判定</h3>
+  <p>判定有等级：Allow 是 0，Ask 是 1，Deny 是 2。规则可以保持收到的判定，也可以把它收紧。如果规则返回了更低的等级，<code>evaluate_chain</code> 就视为篡改。判定变成 <span class="v v-deny">Deny</span>，原因是 <code>rule NAME attempted to loosen the verdict</code>，轨迹中标出这条规则，并以显著度 255 记录一个 <code>safety/tamper_attempt</code> 事件。规则 panic 同样是 Deny，并记录 <code>health/distiller_error</code>，阶段为 <code>admission</code>。</p>
+  <p>只有至少注册了一条规则，并且 <code>required_rules</code> 中的每个名字都存在时，规则链才从 Allow 起步。否则它从 <span class="v v-ask">Ask</span> 起步，并指出缺失的规则。所有已注册的规则仍然会运行，所以配置错误的配置档会让每件事都去问人，而不是全部放行。</p>
+  <p>规则也可以改写 <code>params</code>，例如限制速度。每次改动都记为 <code>act/clamped</code>，带规则名以及改动前后的值。限幅后的参数会再按 schema 验证一次，破坏 schema 的限幅会在阶段 <code>rules</code> 被拒绝。判定已是 Deny 之后，规则再改参数，改动会被丢弃。执行器在 <code>params</code> 和 <code>proposal.params</code> 中收到的都是限幅后的参数。</p>
+
+  <h2>审批与复查</h2>
+  <p>Ask 先写入带原因的 <code>act/ask</code>。交给审批方的请求是 <code>AskRequest</code>：包含参数已限幅的提案、能力 spec、原因和规则轨迹。回答是 <code>Decision</code>，取值 <code>Allow</code> 或 <code>Deny</code>，各带一个 <code>by</code> 名称和一个 <code>reason</code>，并写为 <code>act/decision</code>。</p>
+  <ul>
+    <li><strong>接入审批方。</strong>同一时刻最多有一个审批服务。远程进程通过调用 <code>approval/attach</code> 成为审批方，之后会收到 <code>approval/request</code> 调用。后来的 attach 会替换之前的，被替换的连接会收到 <code>approval/detached</code>，原因为 <code>replaced</code>。detach 或连接丢失后，就没有审批方了。</li>
+    <li><strong>自动审批插件。</strong><code>approval-auto</code> 安装一个永远给出同一种回答的审批方。它唯一的设置是 <code>allow</code>，默认为 false，所以无人值守的 Ask 会被拒绝。开发配置包（<code>bundles/dev-mock.yaml</code>、<code>bundles/dev-native.yaml</code>）把它设为 false，<code>bundles/dev-mock-rpc.yaml</code> 和 <code>bundles/dev-adapter.yaml</code> 设为 true，<code>bundles/base.yaml</code> 中的注释解释了真实机器人路径为什么没有它。</li>
+    <li><strong>没有审批方。</strong>判定是由 <code>kernel</code> 给出的 <span class="v v-deny">Deny</span>，原因为 <code>no approval provider</code>。</li>
+    <li><strong>超时。</strong>等待时间是 <code>ask_timeout_ms</code>，默认 20 秒。到期后判定为由 <code>kernel</code> 给出的 Deny，原因为 <code>approval timeout</code>。审批方 panic，或者它的通道已关闭，同样是 Deny。</li>
+  </ul>
+  <p>拒绝以 <code>act/refused</code> 结束，阶段为 <code>approval</code>。拒绝原因由规则链的原因和审批方的原因拼接而成，所以脑既能知道为什么被询问，也能知道为什么被驳回。</p>
+  <p>得到 Allow 判定后，规则链会针对新的快照再运行一次，因为人可能花了二十秒才做决定。参数用的是已批准的那一组，不再做新的限幅。这里出现 <span class="v v-deny">Deny</span>，提案以 <code>act/refused</code> 结束，阶段为 <code>recheck</code>。出现 <span class="v v-ask">Ask</span> 则不会再回头去问人；它被记为 <code>act/recheck</code>，提案继续。</p>
+  <p>这个 crate 还定义了 <code>ChannelApproval</code>，一个通过进程内通道转发请求的审批方。只有 <code>crates/oeh-admission/tests/</code> 下的测试会用到它。</p>
+
+  <h2>执行与运动槽</h2>
+  <p><code>act/admitted</code> 之后由 <code>execution::start</code> 接手。运动比语音或查询调用需要更多步骤，所以各个 class 的步骤不同。</p>
+  <ol class="steps">
+    <li><div><strong>门闩。</strong>运动要先拿一个异步门闩，这样同一时刻获准的两个运动不可能都看到空槽。</div></li>
+    <li><div><strong>抢占。</strong>整个本体只有一个运动槽。如果已有运动占着它，正在运行的运动会被取消，并收到 <code>act/preempted</code>，新提案的 id 写在 <code>by</code> 中。租约早已过期的占用者不会再得到第二个终结事件；新的 <code>act/started</code> 会带上 <code>took_over_expired</code>。</div></li>
+    <li><div><strong>驱动状态机。</strong>机器人状态机依次进入 <code>STANDING</code>、<code>ENGAGED</code>、<code>ACTING</code>，抢占时则停留在 <code>ACTING</code>。如果当前状态不允许运动，提案以 <code>act/cancelled</code> 结束，原因为 <code>fsm</code>，并带一段详情字符串。</div></li>
+    <li><div><strong>登记并启动。</strong>执行连同租约、开始时间和一个 epoch 编号一起登记，然后写入 <code>act/started</code>，其中有参数、租约 TTL，以及存在帧存储时最新的 <code>lowstate</code> 帧引用。</div></li>
+    <li><div><strong>运行。</strong>执行器在自己的任务中运行，收尾在另一个任务中进行，所以执行器 panic 或调用方消失，都不会留下残余登记。panic 会变成失败的结果。</div></li>
+    <li><div><strong>结束。</strong>从未被撤销的执行会写入 <code>act/result</code>。运动因抢占以外的任何原因结束时，只要没有其他运动在运行，状态机就回到 <code>STANDING</code>。</div></li>
+  </ol>
+  <p>准入服务拥有状态机的 <code>STANDING</code> 到 <code>ENGAGED</code> 到 <code>ACTING</code> 及其返回的边，以及 <code>recover</code> 的边。本页中其他部分都不会碰状态机。</p>
+
+  <h2>租约与周期复查</h2>
+  <p>准入只在开始时对世界判定了一次。此后由两个后台循环盯着执行。</p>
+  <ul>
+    <li><strong>租约。</strong>执行器通过调用其上下文的 <code>heartbeat()</code> 证明自己还活着。远程适配器发送 <code>capability/heartbeat</code> 通知。每隔 <code>lease_check_ms</code>（默认 100 ms），会扫描一遍所有带租约的已登记执行。年龄从最近一次心跳算起，若还没有心跳则从开始时间算起。年龄超过 TTL 时，服务取消该执行，写入带年龄和 TTL 的 <code>act/lease_expired</code>，并调用该执行器自己的 <code>stop()</code>，但不等待它。</li>
+    <li><strong>宽限。</strong>过期的执行仍保留它的槽。新运动只能通过抢占来拿到这个槽。如果执行器在 <code>lease_grace_ms</code>（默认 500 ms）之后还没有结束，扫描会移除登记、释放槽，并让状态机回到 <code>STANDING</code>。执行器之后若又回来，它的结果是 <code>Cancelled</code>，原因为 <code>lease expired</code>，也不会写入 <code>act/result</code>。</li>
+    <li><strong>周期复查。</strong>只有运动会被复查。每隔 <code>recheck_ms</code>（默认 200 ms；0 表示关闭），规则链就用已登记的、限幅后的参数，针对新快照运行一次。<span class="v v-deny">Deny</span> 会取消该执行，写入 <code>act/cancelled</code>，原因为 <code>rules</code>，详情中给出第一条判 Deny 的规则。<span class="v v-ask">Ask</span> 不会取消。篡改的规则每个执行只上报一次，所以一直违规的规则不会淹没告警通道。</li>
+  </ul>
+  <figure>
+    <svg viewBox="0 0 880 370" role="img" aria-label="一次运动执行的时间线。act/started 之后是执行器的心跳、每 100 毫秒一次的租约扫描和每 200 毫秒一次的规则复查。心跳停止，租约 TTL 耗尽，写入 act/lease_expired，宽限期之后登记被丢弃。下方是执行结束的几种方式：result、rules、estop、fsm、stop、preempted、适配器断开和租约过期。">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g font-size="12" fill="currentColor">
+        <text x="20" y="54">执行器心跳</text>
+        <text x="20" y="104">租约扫描，100 ms</text>
+        <text x="20" y="154">规则复查，200 ms</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" opacity="0.35">
+        <line x1="220" y1="50" x2="760" y2="50"/><line x1="220" y1="100" x2="760" y2="100"/><line x1="220" y1="150" x2="640" y2="150"/>
+      </g>
+      <g style="fill:var(--l-control)">
+        <circle cx="250" cy="50" r="4"/><circle cx="320" cy="50" r="4"/><circle cx="390" cy="50" r="4"/><circle cx="460" cy="50" r="4"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1.2">
+        <path d="M220 94v12M250 94v12M280 94v12M310 94v12M340 94v12M370 94v12M400 94v12M430 94v12M460 94v12M490 94v12M520 94v12M550 94v12M580 94v12M610 94v12M640 94v12M670 94v12M700 94v12M730 94v12M760 94v12"/>
+        <path d="M280 144v12M340 144v12M400 144v12M460 144v12M520 144v12M580 144v12M640 144v12"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 4" fill="none">
+        <path d="M220 30V190"/><path d="M640 30V190"/><path d="M760 30V190"/>
+      </g>
+      <g font-size="11.5" text-anchor="middle" fill="currentColor">
+        <text x="220" y="22" class="mono">act/started</text>
+        <text x="640" y="22" class="mono">act/lease_expired</text>
+        <text x="760" y="22">槽已释放</text>
+        <text x="550" y="44" font-size="11">心跳停止</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.2" marker-start="url(#ah2)" marker-end="url(#ah2)">
+        <path d="M462 72H638"/><path d="M642 72H758"/>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor">
+        <text x="550" y="68">lease_ttl_s，默认 5 s</text>
+        <text x="700" y="68">宽限 500 ms</text>
+      </g>
+      <rect x="220" y="190" width="420" height="32" rx="5" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-control) 14%, var(--surface));stroke:var(--l-control)"/>
+      <rect x="640" y="190" width="120" height="32" rx="5" stroke-width="1.2" style="fill:var(--ask-soft);stroke:var(--ask)"/>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="430" y="211">已登记，占用运动槽</text>
+        <text x="700" y="211" font-size="11">已过期，仍占用</text>
+      </g>
+      <path d="M430 222V250" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah2)"/>
+      <text x="442" y="240" font-size="11" fill="currentColor">恰好以下列之一结束</text>
+      <g stroke-width="1.2" style="fill:var(--sunk);stroke:currentColor">
+        <rect x="20" y="256" width="200" height="44" rx="6"/><rect x="238" y="256" width="200" height="44" rx="6"/>
+        <rect x="456" y="256" width="200" height="44" rx="6"/><rect x="674" y="256" width="186" height="44" rx="6"/>
+        <rect x="20" y="310" width="200" height="44" rx="6"/><rect x="238" y="310" width="200" height="44" rx="6"/>
+        <rect x="456" y="310" width="200" height="44" rx="6"/><rect x="674" y="310" width="186" height="44" rx="6"/>
+      </g>
+      <g font-size="11.5" text-anchor="middle" fill="currentColor">
+        <text x="120" y="274">执行器返回</text><text x="120" y="291" class="mono">act/result</text>
+        <text x="338" y="274">复查判定 Deny</text><text x="338" y="291" class="mono">act/cancelled, rules</text>
+        <text x="556" y="274">急停被按下</text><text x="556" y="291" class="mono">act/cancelled, estop</text>
+        <text x="767" y="274">状态机离开 ACTING</text><text x="767" y="291" class="mono">act/cancelled, fsm</text>
+        <text x="120" y="328">stop 能力运行</text><text x="120" y="345" class="mono">act/cancelled, stop</text>
+        <text x="338" y="328">新运动获准入</text><text x="338" y="345" class="mono">act/preempted</text>
+        <text x="556" y="328">适配器断开连接</text><text x="556" y="345" class="mono">act/cancelled, adapter gone</text>
+        <text x="767" y="328">心跳超过 TTL</text><text x="767" y="345" class="mono">act/lease_expired</text>
+      </g>
+    </svg>
+    <figcaption>一次运动，未按比例。心跳喂给租约，扫描检查租约，复查重复运行规则。复查随执行一起停止。断开连接会立刻释放槽，没有宽限期。</figcaption>
+  </figure>
+  <p>断开连接那个框上的标签为了放进图里而缩短了。实际记录的原因是 <code>adapter disconnected</code>。RPC 层会对连接丢失时归它所有的每个执行调用 <code>Admission::cancel_exec</code>，并立即释放槽，因为已死的连接上没法通知任何东西停止。</p>
+
+  <h2>急停与状态机取消</h2>
+  <p>急停的权威在内核之外：由一个独立的监听进程写一个标志文件。内核内部有两个读取方查看这同一个文件。</p>
+  <ul>
+    <li><strong><code>distill-estop</code></strong> 每隔 <code>period_ms</code>（默认 50 ms）轮询该文件，写入 <code>estop</code> 状态寄存器，并在每次状态变化时以显著度 255 追加 <code>safety/estop</code>，带 <code>engaged</code> 和路径。启动时文件已经存在，则立即给出 <code>engaged: true</code>。</li>
+    <li><strong>准入</strong>在取快照时检查同一个文件，同时也读取 <code>estop</code> 寄存器。只要有一方说已按下，快照就说已按下，急停规则读取的就是这个合并后的答案。</li>
+  </ul>
+  <p>准入还会观察 <code>safety/estop</code> 事件。任何 <code>engaged</code> 不是明确的 <code>false</code> 的事件，不论谁写的，都会立即取消正在运行的运动，写入 <code>act/cancelled</code>，原因为 <code>estop</code>。无法读取的字段算作已按下。明确的释放不会取消任何东西。</p>
+  <div class="callout inv"><p><strong>两个文件，一个答案。</strong>两个读取方各有自己的默认路径，都是 <code>/tmp/oeh_estop</code>。如果配置档只改了其中一个，准入插件会拒绝启动，并报出形如 <code>estop flag mismatch</code> 的配置错误。检查比较的是规范化后的路径，不访问磁盘，所以通过符号链接指向同一个文件的两种写法会被当作不同。如果没有 <code>distill-estop</code> 这一行，就没有可比较的对象；没有 <code>flag_path</code> 的行视为使用默认值。<code>bundles/base.yaml</code> 把两者都设为 <code>./run/estop</code>。</p></div>
+  <pre><code>- { id: distill-estop, config: { flag_path: ./run/estop } }</code></pre>
+  <p>走出急停的方式是 <code>recover</code> 能力，一个高风险的 control 调用。它是 <code>EMERGENCY_STOP</code> 到 <code>RECOVERING</code> 到 <code>STANDING</code> 这条路径的唯一驱动者。删除标志文件只是让急停规则放行；在 <code>recover</code> 运行之前，状态机停留在原处。</p>
+  <p><strong>状态机取消。</strong>准入还会观察 <code>safety/fsm</code>。当其他来源把机器人移出 <code>ACTING</code> 时，正在运行的运动会以原因 <code>fsm</code> 被取消。只有在该事件之前开始的运动才会被取消，所以较旧的事件被迟迟消费时，不会取消更新的运动。服务自己引起的状态转换会被忽略。</p>
+
+  <h2>全部 act/* 事件</h2>
+  <p>这些事件都带有 <code>brain_id</code>、<code>proposal_id</code> 和 <code>capability</code>，并共用提案的 <code>trace_id</code>。提案先写入 <code>act/proposed</code>，然后恰好写入一个终结事件。内核把对应的结果返回给提议方：<code>Refused</code>、<code>Executed</code>、<code>Failed</code>、<code>Preempted</code> 或 <code>Cancelled</code>。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>事件</th><th>终结</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>act/proposed</code></td><td>否</td><td>提案已到达。带有原始 <code>params</code>。</td></tr>
+      <tr><td><code>act/clamped</code></td><td>否</td><td>规则改了参数：<code>rule</code>、<code>before</code>、<code>after</code>。</td></tr>
+      <tr><td><code>act/ask</code></td><td>否</td><td>规则链的判定是 Ask，带有原因。交给审批方。</td></tr>
+      <tr><td><code>act/decision</code></td><td>否</td><td>审批方的回答：<code>allow</code> 或 <code>deny</code>，谁给的，以及原因。</td></tr>
+      <tr><td><code>act/recheck</code></td><td>否</td><td>审批之后，规则链仍然要求 Ask。提案继续。</td></tr>
+      <tr><td><code>act/admitted</code></td><td>否</td><td>准入通过。带有 <code>verdict_trace</code>，即逐条规则的记录。</td></tr>
+      <tr><td><code>act/started</code></td><td>否</td><td>执行器已被调用。带有最终参数和 <code>lease_ttl_s</code>。</td></tr>
+      <tr><td><code>act/refused</code></td><td>是</td><td>从未运行。<code>stage</code> 是 <code>vocabulary</code>、<code>rules</code>、<code>approval</code> 或 <code>recheck</code>，带有 <code>reason</code>，后三种还带规则轨迹。</td></tr>
+      <tr><td><code>act/result</code></td><td>是</td><td>执行器已结束：<code>ok: true</code> 加结果，或 <code>ok: false</code> 加错误。</td></tr>
+      <tr><td><code>act/preempted</code></td><td>是</td><td>为丢掉运动槽的那个运动写入。<code>by</code> 指明拿走槽的提案。</td></tr>
+      <tr><td><code>act/cancelled</code></td><td>是</td><td>已撤销。<code>reason</code> 是 <code>stop</code>、<code>fsm</code>、<code>estop</code>、<code>rules</code>、<code>adapter disconnected</code> 或 <code>abandoned</code>。<code>abandoned</code> 表示服务在提案进行中被拆除。</td></tr>
+      <tr><td><code>act/lease_expired</code></td><td>是</td><td>心跳比 TTL 更旧。带有 <code>age_ms</code> 和 <code>lease_ttl_s</code>。</td></tr>
+    </tbody>
+  </table></div>
+  <p>有两个相关事件不属于 <code>act/*</code>：<code>safety/tamper_attempt</code> 指明某条试图放宽判定的规则，<code>health/distiller_error</code> 报告某条规则 panic。这些事件如何进入日志并到达各个脑，见<a href="world-log.zh.html">世界日志页</a>。</p>
+
+  <h2 id="overrides">默认值与覆盖</h2>
+  <p><code>admission</code> 插件在它的配置档行中接受下列键。未知的键会被拒绝，缺失或为 null 的 config 则全部使用默认值。默认值定义在 <code>crates/oeh-admission/src/builtin/admission.rs</code>。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>设置</th><th>默认值</th><th>控制什么</th></tr></thead>
+    <tbody>
+      <tr><td><code>required_rules</code></td><td>空列表</td><td>必须出现在规则链中的规则名。缺少其中一个，规则链就从 Ask 起步。</td></tr>
+      <tr><td><code>ask_timeout_ms</code></td><td class="num">20000</td><td>Ask 等待审批方多久，之后变成 Deny。</td></tr>
+      <tr><td><code>lease_check_ms</code></td><td class="num">100</td><td>租约扫描的周期。服务把它限制在 1 ms 到 60 s 之间。</td></tr>
+      <tr><td><code>lease_grace_ms</code></td><td class="num">500</td><td>过期的执行在被丢弃之前，还能占着运动槽多久。</td></tr>
+      <tr><td><code>recheck_ms</code></td><td class="num">200</td><td>运动期间规则复查的周期。0 表示关闭；否则限制在 1 ms 到 60 s 之间。</td></tr>
+      <tr><td><code>estop_flag</code></td><td><code>/tmp/oeh_estop</code></td><td>准入读取的急停标志文件。必须与 <code>distill-estop</code> 一致。</td></tr>
+    </tbody>
+  </table></div>
+  <p>其他地方还有一些相关的默认值：spec 上和每个内置能力上的 <code>lease_ttl_s</code> 都是 5.0；<code>approval-auto</code> 的 <code>allow</code> 为 false；<code>distill-estop</code> 的 <code>period_ms</code> 为 50。随发行配置包提供的配置档行如下：</p>
+  <pre><code>- { id: admission, config: { required_rules: [rule-whitelist, rule-fsm, rule-run-mode, rule-watchdog, rule-pose, rule-clamp, rule-scene, rule-estop, rule-dryrun], estop_flag: ./run/estop } }</code></pre>
+  <p><strong>覆盖。</strong><code>crates/oeh-admission/tests/override.rs</code> 讲的是能力这一面，而不是覆盖某个判定。与内置能力同名的注册通常会被拒绝。唯一的例外是标记为 <code>overridable</code> 的内置能力，也就是 <code>say</code>，它可以被一个 class 为 speech 的新能力替换。内置能力进入保留区，<code>capability/overridden</code> 事件记录这次替换；替换者被移除后，内置能力回来，并记录 <code>capability/restored</code> 事件。第二个适配器不能从第一个手中夺走 <code>say</code>，而 <code>stop</code>、<code>recover</code> 和各个 <code>ask_*</code> 名字谁也不能替换，所以被停止的一方永远不会拥有停止。运维方自己的抓手是审批方、<code>stop</code> 和 <code>recover</code> 能力，以及急停标志。</p>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="c" href="rules.zh.html"><b>规则目录</b><span>规则链中每条规则判定什么。</span></a>
+    <a class="o" href="invariants.zh.html"><b>四条不变式</b><span>只收紧和失效即拒绝在哪里落实。</span></a>
+    <a class="k" href="world-log.zh.html"><b>世界日志与观测</b><span>act/* 事件在哪里写入、在哪里读取。</span></a>
+    <a class="s" href="protocol.zh.html"><b>边界协议与 SDK</b><span>plugin/register、approval/attach 和 capability/heartbeat。</span></a>
+    <a class="s" href="adapters.zh.html"><b>适配器与能力</b><span>执行中属于执行器的那一侧。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

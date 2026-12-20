@@ -1,0 +1,89 @@
+{
+  "description": "Intentional shared first-turn all-task-home policy; preceding fixtures immutable",
+  "cases": [
+    {
+      "mode": "review",
+      "bounded": false,
+      "budget": false,
+      "sha256": "9aafc40560c8734c1139bd5c38d4fb256121abde95f9700a8e003ff3e0eeed0b",
+      "utf8_bytes": 10084
+    },
+    {
+      "mode": "review",
+      "bounded": false,
+      "budget": true,
+      "sha256": "9aafc40560c8734c1139bd5c38d4fb256121abde95f9700a8e003ff3e0eeed0b",
+      "utf8_bytes": 10084
+    },
+    {
+      "mode": "review",
+      "bounded": true,
+      "budget": false,
+      "sha256": "9aafc40560c8734c1139bd5c38d4fb256121abde95f9700a8e003ff3e0eeed0b",
+      "utf8_bytes": 10084
+    },
+    {
+      "mode": "review",
+      "bounded": true,
+      "budget": true,
+      "sha256": "9aafc40560c8734c1139bd5c38d4fb256121abde95f9700a8e003ff3e0eeed0b",
+      "utf8_bytes": 10084
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": false,
+      "budget": false,
+      "sha256": "b1e1dfad176b85378699792b118e71f6d7637c281c3a851af7e645238076a4b3",
+      "utf8_bytes": 28428
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": false,
+      "budget": true,
+      "sha256": "b1e1dfad176b85378699792b118e71f6d7637c281c3a851af7e645238076a4b3",
+      "utf8_bytes": 28428
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": true,
+      "budget": false,
+      "sha256": "bb4acbf327f4d84ca043528d9174f3457c62fcb71860853ccabe21352232d3a4",
+      "utf8_bytes": 20939
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": true,
+      "budget": true,
+      "sha256": "b1e1dfad176b85378699792b118e71f6d7637c281c3a851af7e645238076a4b3",
+      "utf8_bytes": 28428
+    },
+    {
+      "mode": "planner",
+      "bounded": false,
+      "budget": false,
+      "sha256": "1ecc9cfffb139fff7c1817207e15d0daf042083a5ea0bbd7b990e9e570bed053",
+      "utf8_bytes": 29843
+    },
+    {
+      "mode": "planner",
+      "bounded": false,
+      "budget": true,
+      "sha256": "1ecc9cfffb139fff7c1817207e15d0daf042083a5ea0bbd7b990e9e570bed053",
+      "utf8_bytes": 29843
+    },
+    {
+      "mode": "planner",
+      "bounded": true,
+      "budget": false,
+      "sha256": "1ecc9cfffb139fff7c1817207e15d0daf042083a5ea0bbd7b990e9e570bed053",
+      "utf8_bytes": 29843
+    },
+    {
+      "mode": "planner",
+      "bounded": true,
+      "budget": true,
+      "sha256": "1ecc9cfffb139fff7c1817207e15d0daf042083a5ea0bbd7b990e9e570bed053",
+      "utf8_bytes": 29843
+    }
+  ]
+}

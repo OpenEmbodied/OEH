@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>四条不变式</title>
+<meta name="claude:search" content="OpenEmbodied Harness 内核要守住的四条性质：脑不直接碰本体，规则只能收紧判定，未知就不运动，厂商差异留在适配器里。每一条都指出执行它的代码和守住它的测试。本页属于 OEH Atlas 文档。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="invariants.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="core">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>不变式</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="invariants.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">不变式</span>
+  <h1>四条不变式</h1>
+  <p class="lede">内核之所以小，是因为它只需要守住四件事。脑只能通过一份经过判定的提案触达本体；规则可以把判定收得更严，但不能放宽；缺少事实或缺少人，就不运动；机器人专有的细节留在适配器里。本页逐条说明这些性质，给出执行它们的代码，并列出一旦性质被破坏就会失败的测试。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-admission/src/verdict.rs</code><code>crates/oeh-admission/src/admission.rs</code><code>crates/oeh-admission/src/approval.rs</code><code>crates/oeh-kernel/src/brains.rs</code><code>crates/oeh-cli/src/main.rs</code><code>crates/oeh-proto/</code><code>crates/oeh-rpc/</code></div>
+
+  <h2>一条路径，四道防线</h2>
+  <p>脑想做的每个动作都走同一条路径。脑通过回合句柄（turn handle）发出提案。准入服务先对照能力词汇表检查提案，再运行规则链；规则链要求时询问人，然后再运行一次规则链；最后才调用拥有该能力的适配器。图中每个带编号的标记，都是某条不变式起作用的位置。</p>
+  <figure>
+    <svg viewBox="0 0 880 410" role="img" aria-label="一份提案从脑出发，依次经过词汇表检查、规则链、审批、复查和执行，到达适配器。前四个阶段都可能以拒绝结束。标记 1 到 4 表示各条不变式起作用的位置：1 在脑和执行处，2 在规则链和复查处，3 在审批处，4 在适配器处。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <!-- brain -->
+      <rect x="50" y="30" width="100" height="44" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+      <text x="100" y="49" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">脑</text>
+      <text x="100" y="65" font-size="11" text-anchor="middle" fill="currentColor" class="mono">TurnHandle</text>
+      <circle cx="168" cy="52" r="11" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="168" y="56" font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">1</text>
+      <text x="188" y="56" font-size="12" fill="currentColor">提议，完成</text>
+      <!-- pipeline boxes -->
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="50" y="120" width="100" height="50" rx="6"/>
+        <rect x="220" y="120" width="100" height="50" rx="6"/>
+        <rect x="390" y="120" width="100" height="50" rx="6"/>
+        <rect x="560" y="120" width="100" height="50" rx="6"/>
+        <rect x="730" y="120" width="100" height="50" rx="6"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="100" y="142">词汇表</text><text x="270" y="142">规则链</text><text x="440" y="142">审批</text><text x="610" y="142">复查</text><text x="780" y="142">执行</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor" class="mono">
+        <text x="100" y="159">caps + schema</text><text x="270" y="159">evaluate_chain</text><text x="440" y="159">decide</text><text x="610" y="159">fresh snapshot</text><text x="780" y="159">start</text>
+      </g>
+      <!-- forward arrows -->
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M100 74V118"/>
+        <path d="M150 145H218"/><path d="M320 145H388"/><path d="M490 145H558"/><path d="M660 145H728"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="108" y="100">turn/propose</text>
+        <text x="185" y="137" text-anchor="middle">参数合法</text>
+        <text x="355" y="137" text-anchor="middle">Allow, Ask</text>
+        <text x="525" y="137" text-anchor="middle">已批准</text>
+        <text x="695" y="137" text-anchor="middle">Allow</text>
+      </g>
+      <!-- guard marks -->
+      <g fill="none" stroke="currentColor" stroke-width="1.2">
+        <circle cx="270" cy="106" r="11"/><circle cx="440" cy="106" r="11"/><circle cx="610" cy="106" r="11"/><circle cx="780" cy="106" r="11"/>
+      </g>
+      <g font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="270" y="110">2</text><text x="440" y="110">3</text><text x="610" y="110">2</text><text x="780" y="110">1</text>
+      </g>
+      <!-- refusals -->
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M100 170V238"/><path d="M270 170V238"/><path d="M440 170V238"/><path d="M610 170V238"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="108" y="205">词汇表</text><text x="278" y="205">规则</text><text x="448" y="205">审批</text><text x="618" y="205">复查</text>
+      </g>
+      <rect x="50" y="240" width="610" height="44" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--deny) 10%, var(--surface));stroke:var(--deny)"/>
+      <text x="355" y="259" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">已拒绝</text>
+      <text x="355" y="275" font-size="11" text-anchor="middle" fill="currentColor" class="mono">act/refused（带 stage），再向脑返回 Outcome::Refused</text>
+      <!-- execute to adapter -->
+      <path d="M760 170V238" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)"/>
+      <text x="752" y="225" font-size="11" text-anchor="end" fill="currentColor" class="mono">capability/execute</text>
+      <rect x="730" y="240" width="100" height="44" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-surfaces) 12%, var(--surface));stroke:var(--l-surfaces)"/>
+      <text x="780" y="259" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">适配器</text>
+      <text x="780" y="275" font-size="11" text-anchor="middle" fill="currentColor">本体一侧</text>
+      <circle cx="848" cy="262" r="11" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="848" y="266" font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">4</text>
+      <!-- legend -->
+      <g fill="none" stroke="currentColor" stroke-width="1.2">
+        <circle cx="62" cy="322" r="9"/><circle cx="62" cy="344" r="9"/><circle cx="62" cy="366" r="9"/><circle cx="62" cy="388" r="9"/>
+      </g>
+      <g font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="62" y="326">1</text><text x="62" y="348">2</text><text x="62" y="370">3</text><text x="62" y="392">4</text>
+      </g>
+      <g font-size="12" fill="currentColor">
+        <text x="82" y="326">脑只持有回合。只有出现 act/admitted 之后，运动才会开始。</text>
+        <text x="82" y="348">规则可以保持或收紧判定，不能放宽。审批之后规则会再运行一次。</text>
+        <text x="82" y="370">没有审批方、没有答复，或事实读不出来，都以拒绝结束。</text>
+        <text x="82" y="392">适配器声明流和能力。它上面的一切都只依据这些声明工作。</text>
+      </g>
+    </svg>
+    <figcaption>一份提案的路径。前四个阶段中任何一个都可能拒绝，拒绝时总会留下一条 <code>act/refused</code> 事件。只有被准入的提案才能到达适配器。</figcaption>
+  </figure>
+  <p>一份提案以五种结果之一结束，是 <code>Outcome</code>（定义在 <code>crates/oeh-kernel/src/proposal.rs</code>）：<code>Refused</code>、<code>Executed</code>、<code>Failed</code>、<code>Preempted</code> 或 <code>Cancelled</code>。<code>crates/oeh-admission/src/admission.rs</code> 中的流水线保证：记录过 <code>act/proposed</code> 的提案，一定也会得到一条最终事件。即使提案在途中服务被关闭，也是如此（此时事件为 <code>act/cancelled</code>，原因为 <code>abandoned</code>）。</p>
+
+  <h2>1. 脑不直接碰本体</h2>
+  <h3>内容</h3>
+  <div class="callout inv"><p><strong>不变式。</strong>脑只通过它的回合行动。只有当内核执行一份已被准入批准的提案时，才会发生运动。</p></div>
+  <h3>在哪里执行</h3>
+  <ul>
+    <li><strong>回合句柄就是全部接口。</strong><code>TurnHandle</code>（在 <code>crates/oeh-kernel/src/brains.rs</code> 中）提供 <code>propose</code>、<code>propose_with_id</code> 和 <code>done</code>，另有几个记账调用：<code>note</code>、<code>is_current</code>、<code>enter_maintenance</code> 和 <code>leave_maintenance</code>。它不持有任何执行器或适配器的引用。</li>
+    <li><strong>说话和询问人也是提案。</strong><code>TurnHandle::propose</code> 的文档注释说，它们没有旁路，和其他能力走同一条规则链。在边界协议上，<code>turn/say</code> 和 <code>turn/ask_human</code>（在 <code>crates/oeh-rpc/src/handlers/turn.rs</code> 中）用能力名 <code>say</code> 和 <code>ask_human</code> 调用同一条提案路径。</li>
+    <li><strong>会话日志对脑关闭。</strong><code>TurnHandle::note</code> 只接受模型输出、工具调用和工具结果三类条目。其他条目类型一律返回错误，所以脑不能写内核自己的记录。</li>
+    <li><strong>过期或未挂接的句柄会被拒绝。</strong><code>propose</code> 返回 <code>Refused</code>，原因为 <code>turn is not current</code>、<code>no admission service</code> 或 <code>brains gone</code>。</li>
+    <li><strong>内核 crate 够不到执行器。</strong><code>oeh-kernel</code> 只把 <code>oeh-admission</code> 列为开发依赖。它通过 <code>Proposer</code> trait 看到准入，由 <code>Brains::set_proposer</code> 装入。内置的 <code>admission</code> 插件在启动时做这个调用。</li>
+    <li><strong>启动执行器是准入的私有操作。</strong><code>start</code> 函数（在 <code>crates/oeh-admission/src/execution.rs</code> 中）是 <code>pub(crate)</code>，<code>pipeline</code>（在 <code>admission.rs</code> 中）只在记录了 <code>act/admitted</code> 之后才调用它。</li>
+  </ul>
+  <h3>由什么守住</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>文件</th><th>测试</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-admission/tests/invariants.rs</code></td><td><code>every_started_has_an_earlier_admitted_with_a_monotone_trace</code> 检查每个 <code>act/started</code> 之前，都有一个追踪 id 相同的 <code>act/admitted</code>。</td></tr>
+      <tr><td><code>crates/oeh-kernel/tests/proposal.rs</code></td><td><code>propose_routes_through_proposer_and_records_session</code>, <code>propose_without_proposer_or_stale_turn_is_refused</code>, <code>a_dropped_propose_future_still_records_its_outcome</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/admission.rs</code></td><td><code>a_dropped_proposal_future_still_reaches_a_terminal_event</code>, <code>dropping_the_service_gives_every_in_flight_proposal_a_terminal_event</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>2. 规则只能收紧</h2>
+  <h3>内容</h3>
+  <div class="callout inv"><p><strong>不变式。</strong>判定只能从 <span class="v v-allow">Allow</span> 到 <span class="v v-ask">Ask</span> 再到 <span class="v v-deny">Deny</span> 单向移动。规则返回的判定比它收到的更宽松，就被视为篡改，其判定变为 Deny。</p></div>
+  <h3>在哪里执行</h3>
+  <p><code>crates/oeh-admission/src/verdict.rs</code> 给每种判定一个等级，并在 <code>evaluate_chain</code> 中比较等级。</p>
+<pre><code>pub fn rank(&amp;self) -&gt; u8 {
+    match self {
+        Verdict::Allow =&gt; 0,
+        Verdict::Ask { .. } =&gt; 1,
+        Verdict::Deny { .. } =&gt; 2,
+    }
+}</code></pre>
+  <ul>
+    <li><strong>防线。</strong>每条规则运行后，<code>evaluate_chain</code> 只有在规则的判定相对它收到的判定满足 <code>is_tighter_or_equal</code> 时，才保留该判定。否则它在该规则的追踪里记下 <code>tamper</code>，设置 <code>ChainResult.tampered</code>，并换成 <code>Deny</code>，原因为 <code>rule &lt;name&gt; attempted to loosen the verdict</code>。</li>
+    <li><strong>审计线索。</strong>对每条篡改的规则，流水线写一条显著度为 255 的 <code>safety/tamper_attempt</code> 事件，记下规则名、它收到的判定和它返回的判定。</li>
+    <li><strong>panic 视为 Deny。</strong>规则 panic 时会被捕获，它对参数做了一半的修改被丢弃，判定为 <code>Deny</code>，原因为 <code>rule &lt;name&gt; panicked</code>。流水线记录一条 <code>health/distiller_error</code> 事件。</li>
+    <li><strong>Deny 之后不能再改。</strong>如果传入的判定已经是 <code>Deny</code>，规则对参数的任何改动都会被还原。在 Allow 或 Ask 下做的改动会保留，并记为 <code>act/clamped</code>；被限幅后的参数在任何执行之前，会再按该能力的 schema 校验一次。</li>
+    <li><strong>随附的规则遵守同一纪律。</strong><code>crates/oeh-admission/src/rules/mod.rs</code> 的模块注释说，每条规则要么原样传出传入的判定，要么返回更严的判定，使用的辅助函数是 <code>deny</code> 和 <code>tighten</code>。</li>
+    <li><strong>审批在规则链之后。</strong><span class="v v-ask">Ask</span> 交给审批方，而人说的“同意”救不了 Deny。即使审批方对一切都说同意，篡改的规则也以拒绝结束。</li>
+  </ul>
+  <h3>由什么守住</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>文件</th><th>测试</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-admission/tests/verdict.rs</code></td><td><code>verdict_only_tightens_and_tamper_is_recorded</code>, <code>clamp_is_traced_and_panic_is_deny</code>, <code>panicking_rule_cannot_leak_partial_params</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/invariants.rs</code></td><td><code>a_rule_that_loosens_the_verdict_is_tampering_and_refused</code> 使用一个对一切都放行的审批方，仍然得到拒绝。<code>every_started_has_an_earlier_admitted_with_a_monotone_trace</code> 检查已记录的 <code>verdict_trace</code> 中，每一步的输出等级都不低于输入等级。</td></tr>
+      <tr><td><code>crates/oeh-admission/tests/admission.rs</code></td><td><code>tamper_is_denied_and_recorded</code>, <code>a_panicking_rule_is_denied_and_recorded_as_a_health_event</code>, <code>the_in_flight_recheck_reports_a_tampering_rule_only_once</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>3. 未知就不运动</h2>
+  <h3>内容</h3>
+  <div class="callout inv"><p><strong>不变式。</strong>内核不知道的时候，就不动。读不出来的事实、没有挂接的审批方、超时的审批，都会让提案结束。带有失败插件的配置档不会启动。</p></div>
+  <h3>在哪里执行</h3>
+  <ul>
+    <li><strong>没有审批方就是 Deny。</strong><code>decide_with_timeout</code>（在 <code>crates/oeh-admission/src/approval.rs</code> 中）返回 <code>Deny</code>，判定者为 <code>kernel</code>：无人挂接时原因为 <code>no approval provider</code>，答复未按时到达时为 <code>approval timeout</code>，审批方自己 panic 时为 <code>approval panicked</code>。消费方消失的 <code>ChannelApproval</code> 同样落到 Deny。等待时间默认 20 秒（<code>ask_timeout_ms</code>，属于 <code>AdmissionConfig</code>）。</li>
+    <li><strong>规则集为空或不完整时询问。</strong><code>initial_verdict</code>（在 <code>verdict.rs</code> 中）让规则链从 <span class="v v-ask">Ask</span> 开始，条件是没有注册任何规则，或 <code>required_rules</code> 中列出的某条规则缺失。已注册的规则仍会全部运行，所以后面的规则可以把这个 Ask 收紧为 Deny。没有审批方时，这个 Ask 就变成拒绝。</li>
+    <li><strong>读不出来的状态按最坏情况处理。</strong><code>rules/mod.rs</code> 的模块注释说，缺失、类型错误或为 <code>NaN</code> 的键，按最坏情况处理。<code>rule-watchdog</code>、<code>rule-pose</code>、<code>rule-keepout</code>、<code>rule-carry-speed</code> 和 <code>rule-step-reserve</code> 这类规则遇到这种情况会 Deny。<code>rule-finish-gate</code> 和 <code>rule-dryrun</code> 改为选择 Ask，并在各自的注释里说明了这一点。</li>
+    <li><strong>急停读取两个来源。</strong><code>Admission::estop_engaged</code> 在标志文件存在，或 <code>estop</code> 寄存器为真时，就认为急停已按下。读不出来的 <code>engaged</code> 字段（在 <code>safety/estop</code> 事件中）也算作已按下。</li>
+    <li><strong>急停路径不一致会导致启动失败。</strong><code>admission</code> 插件把自己的 <code>estop_flag</code> 与 <code>flag_path</code>（<code>distill-estop</code> 行的）比较，两者不同就返回配置错误。</li>
+    <li><strong>插件失败会让 <code>oeh run</code> 停下。</strong><code>Kernel::boot</code> 之后，<code>crates/oeh-cli/src/main.rs</code> 打印每个失败的插件，关闭内核让活动插件释放资源，然后以 <code>N plugin(s) failed to activate; refusing to run</code> 退出。</li>
+  </ul>
+  <h3>由什么守住</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>文件</th><th>测试</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-admission/tests/approval.rs</code></td><td><code>auto_channel_none_and_timeout</code> 覆盖无审批方、超时和通道无人应答三种情况。</td></tr>
+      <tr><td><code>crates/oeh-admission/tests/admission.rs</code></td><td><code>empty_rule_set_asks_and_no_approval_denies</code> 期望得到拒绝 <code>no rules registered; no approval provider</code>。另有 <code>an_engaged_estop_cancels_the_motion_that_is_already_running</code>、<code>an_estop_event_without_a_readable_engaged_flag_still_cancels</code> 和 <code>two_different_estop_flag_paths_fail_the_admission_plugin_at_boot</code>。</td></tr>
+      <tr><td><code>crates/oeh-admission/tests/verdict.rs</code></td><td><code>empty_or_missing_required_rules_start_at_ask</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/invariants.rs</code></td><td><code>a_vanished_provider_or_required_rule_stops_the_next_proposal_from_being_allowed</code>, <code>the_estop_flag_denies_risky_capabilities_but_not_stop</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/rules.rs</code> and <code>arx_rules.rs</code></td><td><code>watchdog_denies_stale_or_missing_streams</code>, <code>pose_allows_upright_and_denies_tipping_or_unknown</code>, <code>keepout_denies_when_the_arm_pose_is_unknown</code>, <code>step_reserve_denies_every_shape_of_unknown_budget</code></td></tr>
+      <tr><td><code>crates/oeh-rpc/tests/remote.rs</code></td><td><code>detaching_the_approver_denies_instead_of_allowing</code></td></tr>
+      <tr><td><code>crates/oeh-kernel/tests/fiber_tree.rs</code></td><td><code>apply_error_marks_failed_and_reverses_partial_effects</code> 守住启动规则在内核一侧的那一半：<code>apply</code> 失败的插件被标记为 <code>Failed</code>，它的效果被撤销。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>4. 厂商差异留在适配器里</h2>
+  <h3>内容</h3>
+  <div class="callout inv"><p><strong>不变式。</strong>适配器声明流和能力，内核观察它的健康状态。适配器之上的代码依据这些声明工作，不知道下面是哪台机器人或哪个仿真器。</p></div>
+  <h3>在哪里执行</h3>
+  <ul>
+    <li><strong>声明小而通用。</strong><code>Manifest</code>（在 <code>crates/oeh-proto/src/manifest.rs</code> 中）带有名称、插件需要和提供的服务、它的 <code>streams</code>，以及可选的配置 schema。每个 <code>StreamSpec</code> 是一个流 id、一个 schema 名、一个标称速率和一个大小档位。<code>PluginRegister</code>（在 <code>crates/oeh-proto/src/rpc.rs</code> 中）再加上能力，每项是一个 <code>CapabilityDecl</code>，含名称、类别（<code>motion</code>、<code>speech</code>、<code>query</code> 或 <code>control</code>）、风险等级、参数 schema 和租约时间。</li>
+    <li><strong>归属由内核决定。</strong><code>provider</code> 和 <code>overridable</code> 字段（属于 <code>CapabilityDecl</code>）在注册中没有意义。这两个字段由内核填写，文档注释说明客户端写在那里的内容不算数。</li>
+    <li><strong>对每种本体，健康状态的报告方式相同。</strong><code>robot/capabilities</code>、<code>robot/state</code> 和 <code>robot/health</code> 返回能力声明、机器状态、插件状态，以及每个流的帧数和帧龄。</li>
+    <li><strong>适配器是普通插件。</strong><code>crates/oeh-rpc/src/remote.rs</code> 把每次 <code>plugin/register</code> 变成内核树中的一根纤程，能力变成执行器，通过 <code>capability/execute</code> 回调。每项声明都作为可撤销的效果注册，所以断开连接时，能力和流会被移除，和插件被释放时一样。</li>
+    <li><strong>只有说话可以被接管。</strong>内置的 <code>say</code> 是唯一可覆盖的能力，只有适配器的说话能力才能替换它。注册第二个与内核其他能力重名的名字，比如 <code>stop</code>，整次注册都会失败。</li>
+    <li><strong>注册有上限。</strong><code>rpc-server</code> 插件设置了每次注册的限制（默认 64 项能力、每个连接 16 个插件、256 KiB），并限制流的标称速率上限。</li>
+  </ul>
+  <h3>由什么守住</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>文件</th><th>测试</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-rpc/tests/remote.rs</code></td><td><code>remote_plugin_becomes_an_active_fiber_and_its_capability_executes_over_rpc</code>, <code>disconnect_disposes_the_fiber_and_the_capability_face_shrinks</code>, <code>register_bounds_are_invalid_params_and_leave_no_fiber</code>, <code>an_absurd_nominal_hz_is_refused_and_the_kernel_survives</code></td></tr>
+      <tr><td><code>crates/oeh-rpc/tests/say_override.rs</code></td><td><code>an_adapter_takes_over_say_and_the_kernel_takes_it_back_when_the_adapter_goes</code></td></tr>
+      <tr><td><code>crates/oeh-rpc/tests/disconnect_release.rs</code></td><td><code>closing_the_adapter_connection_cancels_its_executions_and_frees_the_motion_slot</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/override.rs</code></td><td><code>only_a_speech_capability_may_take_say_over</code>, <code>the_names_the_kernel_keeps_are_still_a_duplicate</code>, <code>a_second_adapter_cannot_take_say_from_the_first</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>有些规则读取具名的状态寄存器，这些寄存器要由本体的流来喂。例如 <code>rule-watchdog</code> 默认监视 <code>lowstate</code> 和 <code>head_rgb</code>。运行哪些规则、监视哪些流，由配置档设定，不在内核代码里。</p>
+
+  <h2>不变式不承诺什么</h2>
+  <p>代码在自己的注释里写明了几处限制。</p>
+  <ul>
+    <li><strong>再次询问的复查不会问两次。</strong>人批准之后，规则链在新的快照上再运行一次。此时出现 Deny，提案以 <code>recheck</code> 阶段被拒绝。此时出现 Ask，不会再向人问第二次。流水线写一条 <code>act/recheck</code> 事件然后继续，也不会重复限幅。</li>
+    <li><strong>处于 pending 的插件不会阻止 <code>oeh run</code>。</strong>该命令只在有插件失败时拒绝运行。等待某个服务的插件保持 pending，CLI 的注释允许这样做，因为远端提供方可能来得晚。</li>
+    <li><strong>缺少规则不等于启动失败。</strong><code>crates/oeh-admission/src/rules/dryrun.rs</code> 中的注释说，没有预测器时该规则保持 pending，<code>Kernel::boot</code> 仍然成功。失败即关闭（fail-closed）的行为来自把该规则列入 <code>required_rules</code>，这会让规则链的起始判定变成 Ask。</li>
+    <li><strong>比较急停路径时不跟随符号链接。</strong>对两条急停路径的检查比较的是规范化后的文本，所以同一个文件的两个名字会被报告为不一致。注释称这是安全的方向。</li>
+  </ul>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>从提案到结果的流水线。</span></a>
+    <a class="p" href="rules.zh.html"><b>规则目录</b><span>每条随附规则读取什么、返回什么。</span></a>
+    <a class="k" href="kernel.zh.html"><b>内核装配</b><span>插件、纤程与启动。</span></a>
+    <a class="b" href="brains.zh.html"><b>脑的契约与原生循环</b><span>脑可以调用什么。</span></a>
+    <a class="s" href="protocol.zh.html"><b>边界协议与 SDK</b><span>适配器如何注册、如何被调用。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

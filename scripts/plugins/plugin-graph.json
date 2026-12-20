@@ -1,0 +1,2091 @@
+{
+  "definitions": [
+    {
+      "file": "python/oeh-eval/oeh_eval/plugins/__init__.py",
+      "imports": [],
+      "layer": "L1",
+      "module": "oeh_eval.plugins",
+      "service": "bench.adapter"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/context/budget_service.py",
+      "imports": [],
+      "layer": "L6",
+      "module": "oeh_policy.context.budget_service",
+      "service": "context.budget"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/context/estimate_service.py",
+      "imports": [
+        "oeh_policy.decision.transport_service"
+      ],
+      "layer": "L6",
+      "module": "oeh_policy.context.estimate_service",
+      "service": "context.estimate"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/context/views_service.py",
+      "imports": [],
+      "layer": "L6",
+      "module": "oeh_policy.context.views_service",
+      "service": "context.views"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/decision/prompt_service.py",
+      "imports": [],
+      "layer": "L5",
+      "module": "oeh_policy.decision.prompt_service",
+      "service": "decision.prompt"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/decision/transport_service.py",
+      "imports": [],
+      "layer": "L5",
+      "module": "oeh_policy.decision.transport_service",
+      "service": "decision.transport"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/memory/clock_service.py",
+      "imports": [],
+      "layer": "L6",
+      "module": "oeh_policy.memory.clock_service",
+      "service": "memory.clock"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/memory/spatial_definition.py",
+      "imports": [
+        "oeh_policy.perception.memory_evidence_definition"
+      ],
+      "layer": "L6",
+      "module": "oeh_policy.memory.spatial_definition",
+      "service": "memory.spatial"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/memory/store_service.py",
+      "imports": [],
+      "layer": "L6",
+      "module": "oeh_policy.memory.store_service",
+      "service": "memory.store"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/backends/__init__.py",
+      "imports": [],
+      "layer": "L2",
+      "module": "oeh_policy.backends",
+      "service": "policy.backend"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/perception/geometry_query_definition.py",
+      "imports": [],
+      "layer": "L3",
+      "module": "oeh_policy.perception.geometry_query_definition",
+      "service": "scene.geometry_query"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/perception/locate_definition.py",
+      "imports": [],
+      "layer": "L3",
+      "module": "oeh_policy.perception.locate_definition",
+      "service": "scene.locate"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/perception/memory_evidence_definition.py",
+      "imports": [],
+      "layer": "L3",
+      "module": "oeh_policy.perception.memory_evidence_definition",
+      "service": "scene.memory_evidence"
+    },
+    {
+      "file": "python/oeh-policy/oeh_policy/decision/tool_service.py",
+      "imports": [],
+      "layer": "L5",
+      "module": "oeh_policy.decision.tool_service",
+      "service": "tool.schema"
+    }
+  ],
+  "findings": [
+    {
+      "from": "oeh_policy.perception.locate_arrange",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_block",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_digit",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_fasten",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_garment",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_hang",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_pour",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_store",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.locate_ttt",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.perception.providers",
+      "rule": "R1.3",
+      "to": "oeh_policy.perception.locate",
+      "what": "a Provider module imports another Provider module"
+    },
+    {
+      "from": "oeh_policy.decision.prompt_llm_contract",
+      "rule": "R1.4",
+      "to": "oeh_policy.context.response_timing",
+      "what": "L5 imports an L6 module"
+    },
+    {
+      "from": "oeh_policy.decision.tool_review",
+      "rule": "R1.4",
+      "to": "oeh_policy.context.action_contract",
+      "what": "L5 imports an L6 module"
+    }
+  ],
+  "generator": "scripts/plugins/gen-plugin-graph.py",
+  "hosts": [
+    {
+      "events": {
+        "backend/after_action": {
+          "listeners": [],
+          "mode": "emit"
+        },
+        "context/framework": {
+          "listeners": [],
+          "mode": "emit"
+        },
+        "context/views": {
+          "listeners": [
+            "context.views.scene_metadata",
+            "context.views.spatial_memory",
+            "context.views.scene_images",
+            "context.views.semantic_memory"
+          ],
+          "mode": "collect"
+        },
+        "intent/modes": {
+          "listeners": [],
+          "mode": "collect"
+        },
+        "motion/offered": {
+          "listeners": [],
+          "mode": "emit"
+        },
+        "motion/receipt": {
+          "listeners": [],
+          "mode": "emit"
+        },
+        "native/receipt": {
+          "listeners": [],
+          "mode": "emit"
+        },
+        "packet/build": {
+          "listeners": [],
+          "mode": "emit"
+        },
+        "prompt/sections": {
+          "listeners": [
+            "decision.prompt.llm_contract",
+            "decision.prompt.general"
+          ],
+          "mode": "collect"
+        },
+        "tool/schema": {
+          "listeners": [
+            "tool.schema.review",
+            "tool.schema.decision_refs",
+            "tool.schema.review_judgement",
+            "tool.schema.review_rescue_cell",
+            "tool.schema.general_neutral"
+          ],
+          "mode": "waterfall"
+        }
+      },
+      "host": "oeh_policy",
+      "rows": [
+        {
+          "file": "python/oeh-policy/oeh_policy/backends/openwam.py",
+          "id": "backend.openwam",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "backend.openwam",
+            "inject": [],
+            "kind": "backend",
+            "modes": [],
+            "module": "backends.openwam",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "policy.backend"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.backends.openwam",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/sim_truth.py",
+          "id": "truth.sim_probe",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "truth.sim_probe",
+            "inject": [],
+            "kind": "truth",
+            "modes": [],
+            "module": "sim_truth",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "scene.poses"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_policy.sim_truth",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/providers.py",
+          "id": "perception.pose_provider",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "pose_enabled",
+            "events": {},
+            "id": "perception.pose_provider",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.providers",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "scene.poses"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_policy.perception.providers",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate.py",
+          "id": "perception.locate",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_policy.perception.locate",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/memory/clock.py",
+          "id": "memory.clock",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "memory.clock",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "memory.clock",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "memory.clock"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.memory.clock",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/memory/store.py",
+          "id": "memory.store",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "memory.store",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "memory.store",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "memory.store"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.memory.store",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/codex_app_server.py",
+          "id": "decision.transport.codex_app_server",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "decision.transport.codex_app_server",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.codex_app_server",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.transport"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.codex_app_server",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/openai_responses.py",
+          "id": "decision.transport.openai_responses",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "decision.transport.openai_responses",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.openai_responses",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.transport"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.openai_responses",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_ttt.py",
+          "id": "perception.locate.ttt",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.ttt",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_ttt",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_ttt",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_pour.py",
+          "id": "perception.locate.pour",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.pour",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_pour",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_pour",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/anthropic_messages.py",
+          "id": "decision.transport.anthropic_messages",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "decision.transport.anthropic_messages",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.anthropic_messages",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.transport"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.anthropic_messages",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_garment.py",
+          "id": "perception.locate.garment",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.garment",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_garment",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_garment",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/claude_code.py",
+          "id": "decision.transport.claude_code",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "decision.transport.claude_code",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.claude_code",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.transport"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.claude_code",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_block.py",
+          "id": "perception.locate.block",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.block",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_block",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_block",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/openai_chat.py",
+          "id": "decision.transport.openai_chat",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "decision.transport.openai_chat",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.openai_chat",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.transport"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.openai_chat",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/dsh.py",
+          "id": "decision.transport.dsh",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "decision.transport.dsh",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.dsh",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.transport"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.dsh",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_store.py",
+          "id": "perception.locate.store",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.store",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_store",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_store",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/input_budget.py",
+          "id": "context.budget.input",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "context.budget.input",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "input_budget",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "context.budget"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.input_budget",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_fasten.py",
+          "id": "perception.locate.fasten",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.fasten",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_fasten",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_fasten",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/llm_budget.py",
+          "id": "context.budget.llm",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "context.budget.llm",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "llm_budget",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "context.budget"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.llm_budget",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_digit.py",
+          "id": "perception.locate.digit",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.digit",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_digit",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_digit",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/context/input_context.py",
+          "id": "context.estimate.o200k",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "context.estimate.o200k",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "context.input_context",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "context.estimate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.context.input_context",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_arrange.py",
+          "id": "perception.locate.arrange",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.arrange",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_arrange",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_arrange",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/locate_hang.py",
+          "id": "perception.locate.hang",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.locate.hang",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.locate_hang",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.locate"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.locate_hang",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/prompt_llm_contract.py",
+          "id": "decision.prompt.llm_contract",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "prompt/sections": "sections"
+            },
+            "id": "decision.prompt.llm_contract",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.prompt_llm_contract",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.prompt"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.prompt_llm_contract",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/prompt_general.py",
+          "id": "decision.prompt.general",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "prompt/sections": "sections"
+            },
+            "id": "decision.prompt.general",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.prompt_general",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "decision.prompt"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.prompt_general",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/stmem_evidence.py",
+          "id": "perception.stmem",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.stmem",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.stmem_evidence",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.memory_evidence"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.perception.stmem_evidence",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/memory/spatial.py",
+          "id": "memory.spatial",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "memory.spatial",
+            "inject": [
+              "scene.memory_evidence"
+            ],
+            "kind": "method",
+            "modes": [],
+            "module": "memory.spatial",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "memory.spatial"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.memory.spatial",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/tool_review.py",
+          "id": "tool.schema.review",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "tool/schema": "tool"
+            },
+            "id": "tool.schema.review",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.tool_review",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "tool.schema"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.tool_review",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/tool_decision_refs.py",
+          "id": "tool.schema.decision_refs",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "tool/schema": "tool"
+            },
+            "id": "tool.schema.decision_refs",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.tool_decision_refs",
+            "package": null,
+            "phase": "backend",
+            "provide": [],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.tool_decision_refs",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/tool_review_judgement.py",
+          "id": "tool.schema.review_judgement",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "tool/schema": "tool"
+            },
+            "id": "tool.schema.review_judgement",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.tool_review_judgement",
+            "package": null,
+            "phase": "backend",
+            "provide": [],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.tool_review_judgement",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/tool_review_rescue_cell.py",
+          "id": "tool.schema.review_rescue_cell",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "tool/schema": "tool"
+            },
+            "id": "tool.schema.review_rescue_cell",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.tool_review_rescue_cell",
+            "package": null,
+            "phase": "backend",
+            "provide": [],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.tool_review_rescue_cell",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/decision/tool_general_neutral.py",
+          "id": "tool.schema.general_neutral",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "tool/schema": "tool"
+            },
+            "id": "tool.schema.general_neutral",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "decision.tool_general_neutral",
+            "package": null,
+            "phase": "backend",
+            "provide": [],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.decision.tool_general_neutral",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/context/context_views.py",
+          "id": "context.views.scene_metadata",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "context/views": "views"
+            },
+            "id": "context.views.scene_metadata",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "context.context_views",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "context.views"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.context.context_views",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/perception/public_geometry_query.py",
+          "id": "perception.public_geometry_query",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "perception.public_geometry_query",
+            "inject": [],
+            "kind": "perception",
+            "modes": [],
+            "module": "perception.public_geometry_query",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "scene.geometry_query"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_row"
+          },
+          "module": "oeh_policy.perception.public_geometry_query",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/context/memory_context.py",
+          "id": "context.views.spatial_memory",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "context/views": "views"
+            },
+            "id": "context.views.spatial_memory",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "context.memory_context",
+            "package": null,
+            "phase": "backend",
+            "provide": [],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.context.memory_context",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/context/scene_images.py",
+          "id": "context.views.scene_images",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "context/views": "views"
+            },
+            "id": "context.views.scene_images",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "context.scene_images",
+            "package": null,
+            "phase": "backend",
+            "provide": [],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.context.scene_images",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/context/semmem_context.py",
+          "id": "context.views.semantic_memory",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "config_schema": {
+              "additionalProperties": false,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {
+              "context/views": "views"
+            },
+            "id": "context.views.semantic_memory",
+            "inject": [],
+            "kind": "method",
+            "modes": [],
+            "module": "context.semmem_context",
+            "package": null,
+            "phase": "backend",
+            "provide": [],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.context.semmem_context",
+          "origin": {
+            "source": "builtin"
+          }
+        },
+        {
+          "file": "python/oeh-policy/oeh_policy/backends/classes.py",
+          "id": "backend.wallx",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled_wallx",
+            "events": {},
+            "id": "backend.wallx",
+            "inject": [],
+            "kind": "backend",
+            "modes": [],
+            "module": "backends.classes",
+            "package": null,
+            "phase": "backend",
+            "provide": [
+              "policy.backend"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": "validate_config"
+          },
+          "module": "oeh_policy.backends.classes",
+          "origin": {
+            "distribution": "python/oeh-backend-wallx",
+            "group": "oeh_policy.backends",
+            "source": "entry_point",
+            "value": "oeh_backend_wallx:WallXBackend"
+          }
+        }
+      ],
+      "services": {
+        "context.budget": {
+          "definition": "oeh_policy.context.budget_service",
+          "injected_by": [],
+          "layer": "L6",
+          "providers": [
+            "context.budget.input",
+            "context.budget.llm"
+          ]
+        },
+        "context.estimate": {
+          "definition": "oeh_policy.context.estimate_service",
+          "injected_by": [],
+          "layer": "L6",
+          "providers": [
+            "context.estimate.o200k"
+          ]
+        },
+        "context.views": {
+          "definition": "oeh_policy.context.views_service",
+          "injected_by": [],
+          "layer": "L6",
+          "providers": [
+            "context.views.scene_metadata"
+          ]
+        },
+        "decision.prompt": {
+          "definition": "oeh_policy.decision.prompt_service",
+          "injected_by": [],
+          "layer": "L5",
+          "providers": [
+            "decision.prompt.llm_contract",
+            "decision.prompt.general"
+          ]
+        },
+        "decision.transport": {
+          "definition": "oeh_policy.decision.transport_service",
+          "injected_by": [],
+          "layer": "L5",
+          "providers": [
+            "decision.transport.codex_app_server",
+            "decision.transport.openai_responses",
+            "decision.transport.anthropic_messages",
+            "decision.transport.claude_code",
+            "decision.transport.openai_chat",
+            "decision.transport.dsh"
+          ]
+        },
+        "memory.clock": {
+          "definition": "oeh_policy.memory.clock_service",
+          "injected_by": [],
+          "layer": "L6",
+          "providers": [
+            "memory.clock"
+          ]
+        },
+        "memory.spatial": {
+          "definition": "oeh_policy.memory.spatial_definition",
+          "injected_by": [],
+          "layer": "L6",
+          "providers": [
+            "memory.spatial"
+          ]
+        },
+        "memory.store": {
+          "definition": "oeh_policy.memory.store_service",
+          "injected_by": [],
+          "layer": "L6",
+          "providers": [
+            "memory.store"
+          ]
+        },
+        "policy.backend": {
+          "definition": "oeh_policy.backends",
+          "injected_by": [],
+          "layer": "L2",
+          "providers": [
+            "backend.openwam",
+            "backend.wallx"
+          ]
+        },
+        "scene.geometry_query": {
+          "definition": "oeh_policy.perception.geometry_query_definition",
+          "injected_by": [],
+          "layer": "L3",
+          "providers": [
+            "perception.public_geometry_query"
+          ]
+        },
+        "scene.locate": {
+          "definition": "oeh_policy.perception.locate_definition",
+          "injected_by": [],
+          "layer": "L3",
+          "providers": [
+            "perception.locate",
+            "perception.locate.ttt",
+            "perception.locate.pour",
+            "perception.locate.garment",
+            "perception.locate.block",
+            "perception.locate.store",
+            "perception.locate.fasten",
+            "perception.locate.digit",
+            "perception.locate.arrange",
+            "perception.locate.hang"
+          ]
+        },
+        "scene.memory_evidence": {
+          "definition": "oeh_policy.perception.memory_evidence_definition",
+          "injected_by": [
+            "memory.spatial"
+          ],
+          "layer": "L3",
+          "providers": [
+            "perception.stmem"
+          ]
+        },
+        "scene.poses": {
+          "definition": null,
+          "injected_by": [],
+          "layer": "L3",
+          "providers": [
+            "truth.sim_probe",
+            "perception.pose_provider"
+          ]
+        },
+        "tool.schema": {
+          "definition": "oeh_policy.decision.tool_service",
+          "injected_by": [],
+          "layer": "L5",
+          "providers": [
+            "tool.schema.review"
+          ]
+        }
+      }
+    },
+    {
+      "events": {
+        "bench/judge": {
+          "listeners": [],
+          "mode": "collect"
+        },
+        "bench/launch_env": {
+          "listeners": [],
+          "mode": "collect"
+        }
+      },
+      "host": "oeh_eval",
+      "rows": [
+        {
+          "file": "python/oeh-eval/oeh_eval/robodojo_provider.py",
+          "id": "bench.robodojo",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "bench.robodojo",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "robodojo_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.robodojo_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/libero_provider.py",
+          "id": "bench.libero",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled_libero",
+            "events": {},
+            "id": "bench.libero",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "libero_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.libero_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/libero_provider.py",
+          "id": "bench.libero_plus",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled_libero_plus",
+            "events": {},
+            "id": "bench.libero_plus",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "libero_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.libero_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/robotwin_provider.py",
+          "id": "bench.robotwin",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "bench.robotwin",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "robotwin_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.robotwin_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/libero_provider.py",
+          "id": "bench.libero_pro",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled_libero_pro",
+            "events": {},
+            "id": "bench.libero_pro",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "libero_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.libero_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/robocasa_gr1_provider.py",
+          "id": "bench.robocasa_gr1",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "bench.robocasa_gr1",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "robocasa_gr1_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.robocasa_gr1_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/vlabench_provider.py",
+          "id": "bench.vlabench",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "bench.vlabench",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "vlabench_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.vlabench_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/robocasa365_provider.py",
+          "id": "bench.robocasa365",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "bench.robocasa365",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "robocasa365_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.robocasa365_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        },
+        {
+          "file": "python/oeh-eval/oeh_eval/ebench_provider.py",
+          "id": "bench.ebench",
+          "manifest": {
+            "apply": null,
+            "client": null,
+            "dispose": null,
+            "enabled": "enabled",
+            "events": {},
+            "id": "bench.ebench",
+            "inject": [],
+            "kind": "bench",
+            "modes": [],
+            "module": "ebench_provider",
+            "package": null,
+            "phase": "review",
+            "provide": [
+              "bench.adapter"
+            ],
+            "queries": {},
+            "schema": "oeh.plugin_manifest.v1",
+            "side": "python",
+            "validate": null
+          },
+          "module": "oeh_eval.ebench_provider",
+          "origin": {
+            "registry": "oeh_eval.benchmarks.REGISTRY",
+            "source": "benchmark_registry"
+          }
+        }
+      ],
+      "services": {
+        "bench.adapter": {
+          "definition": "oeh_eval.plugins",
+          "injected_by": [],
+          "layer": "L1",
+          "providers": [
+            "bench.robodojo",
+            "bench.libero",
+            "bench.libero_plus",
+            "bench.robotwin",
+            "bench.libero_pro",
+            "bench.robocasa_gr1",
+            "bench.vlabench",
+            "bench.robocasa365",
+            "bench.ebench"
+          ]
+        }
+      }
+    }
+  ],
+  "package_layers": {
+    "oeh_eval.bench_common": [],
+    "oeh_eval.experiment_console": [],
+    "oeh_eval.general_shim": [],
+    "oeh_eval.plugins": [
+      "L1"
+    ],
+    "oeh_policy.backends": [
+      "L2"
+    ],
+    "oeh_policy.code_execution": [],
+    "oeh_policy.context": [
+      "L6"
+    ],
+    "oeh_policy.decision": [
+      "L5"
+    ],
+    "oeh_policy.general": [],
+    "oeh_policy.memory": [
+      "L6"
+    ],
+    "oeh_policy.perception": [
+      "L3"
+    ],
+    "oeh_policy.plugins": []
+  },
+  "protocol": "docs/plugin-protocol.md §12 A4",
+  "schema": "oeh.plugin_graph.v1"
+}

@@ -1,0 +1,52 @@
+# 本机的 G1：`bundles/base.yaml` 的公共内核 + 两个不用 key 的脑 + 无人值守放行。
+# 没有模拟器、没有 API key、没有 TUI 也跑得通，`scripts/smoke-g1-mock.sh` 用的就是它。
+#
+# 机器人与眼睛照旧在进程外，和 `g1-sim` 一个字不差，只换后端与检测器：
+#   oeh-adapter-unitree --socket ./run/oeh.sock --backend mock --scene person:0.6
+#   oeh-distill-vision  --socket ./run/oeh.sock --detector synthetic
+#
+# **两个脑都是 `brain-native{scripted}`**，快脑也是。这一行曾经是 `mock-brain`，理由是
+# 里程碑 1 的工具表定格在 `apply` 那一刻，而这套 profile 里 `walk` 是**适配器连上来之
+# 后**才注册的——于是一个 `brain-native` 的剧本调到 `robot_walk` 只会拿到一条
+# `unknown tool`，链断在提案之前。那个缺口已经补上：工具表在每个 turn 开头按
+# `CapabilityRegistry::generation` 对一次账，能力面动过就重投一份
+# （`crates/oeh-brain/src/native/mod.rs` 的 `Projection`），所以适配器连上来之后的**下
+# 一个** turn 就有 `robot_walk`。规格 §13 的那条链（人靠近 → `obs/person` → 快脑 wake
+# → `walk` 提案 → `rule-scene` deny）因此在本机、经由**真的那个脑**完整可跑：提案是
+# 模型从自己的工具表里挑出来的，不是插件替它写死的。
+#
+# 慢脑被 `act/refused` 唤醒（`wake/slow.yaml`），提一条 `say`——而 `say` 那一刻已经被
+# 适配器顶替（`capability/overridden`），所以连"被顶替的内置能力还答不答得上"也一并验了。
+bundles: [base]
+patch:
+  - insert:
+      # 无人值守放行：链的初始判定是 `Ask`（`required_rules` 是完整九条），没有审批端的
+      # 机器上不放行就走不完 ask → decision → recheck → admitted 整条路。真机路径
+      # （`g1-sim` / `g1-real`）上没有这一行，`Ask` 由 `oeh-console` 前面的人回答。
+      - { id: approval-auto, config: { allow: true } }
+      # 快脑：脚本模型，不读 `providers/default.yaml`，不发任何网络请求。每个 turn 调一次
+      # `robot_walk{vx: 0.2, duration_s: 0.3}`，两个数都在 `rule-clamp` 的包络内，所以被
+      # 拒的理由只会是场景本身——人在 0.6 m，`rule-scene` 的 `person_m` 是 0.8 m。
+      # `review` 两个触发器都关：这份剧本里没有 review 那几步（RSI 的账本与回滚要看真
+      # 模型，走 `g1-sim`）。
+      - { id: brain-native, name: brain-fast, config: {
+            brain_id: fast,
+            wake: wake/fast.yaml,
+            persona: "你是一台宇树 G1 的快脑：眼前的事你来处理，拿不准就问慢脑。",
+            model: { scripted: crates/oeh-brain/tests/scripts/g1-mock-fast.yaml },
+            oeh_home: ./run/oeh-home,
+            robot_id: g1,
+            protected_paths: [., ../bundles, ../patch, ../wake, ../providers, ../scripts, ../crates],
+            review: { every_turns: 0, on_session_end: false } } }
+      # 慢脑：同样是脚本模型。`oeh_home` / `protected_paths` 写明的理由见
+      # `bundles/unitree-sim.yaml`——那张表里的相对路径相对**这个文件所在的目录**
+      # （`profiles/`）解析，所以仓库根是 `..`。
+      - { id: brain-native, name: brain-slow, config: {
+            brain_id: slow,
+            wake: wake/slow.yaml,
+            persona: "你是一台宇树 G1 的慢脑：快脑问你的时候，想清楚再回。",
+            model: { scripted: crates/oeh-brain/tests/scripts/slow.yaml },
+            oeh_home: ./run/oeh-home,
+            robot_id: g1,
+            protected_paths: [., ../bundles, ../patch, ../wake, ../providers, ../scripts, ../crates],
+            review: { every_turns: 0, on_session_end: false } } }

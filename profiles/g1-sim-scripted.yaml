@@ -1,0 +1,42 @@
+# MuJoCo 里的 G1，**不要 API key**：`bundles/base.yaml` 的公共内核 + 两个剧本脑 + 无人值守放行。
+# 机器人是内嵌仿真（`--backend mujoco`，物理 + 训练好的策略在适配器的子进程里），眼睛可选。
+# `scripts/smoke-g1-sim.sh` 用的就是它；想看真脑（provider 模型）指挥仿真，用 `g1-sim.yaml`。
+#
+# 起的顺序不能反（内核先，机器人后，眼睛最后）：
+#   cargo run -p oeh-cli -- run --profile profiles/g1-sim-scripted.yaml --for 60
+#   python/oeh-sdk/.venv/bin/oeh-adapter-unitree --socket ./run/oeh.sock --backend mujoco --config python/oeh-adapter-unitree/configs/g1-sim.yaml [--viewer]
+#   python/oeh-sdk/.venv/bin/oeh-distill-vision  --socket ./run/oeh.sock --detector yolo --weights ./yolo11s.pt   # 可选
+#   cargo run -p oeh-cli -- rpc tail --prefix act --prefix obs --prefix health
+#
+# 没有眼睛时 `rule-scene` 什么都不知道，每一次 walk 都被拒（fail-closed）。要看机器人真的
+# 走起来，告诉世界"路是空的"再叫醒快脑（`scripts/smoke-native.sh` 的做法）：
+#   cargo run -p oeh-cli -- rpc call event/emit '{"kind":"obs/detections","payload":{"clear_path_raw":true,"nearest_person_m":3.0,"nearest_obstacle_m":3.0,"source":"operator"}}'
+#   cargo run -p oeh-cli -- rpc call event/emit '{"kind":"obs/gesture","payload":{"gesture":"wave"}}'
+#
+# 和 `g1-mock.yaml` 的 patch 只差快脑的剧本：`g1-sim-fast.yaml` 走 `vx 0.3 / 2 s`（mock 是
+# `0.2 / 0.3 s`），因为这里要证明的是物理里的机器人真的动了（适配器在 walk 结束时记
+# `walk ended: moved x m`）。
+bundles: [base]
+patch:
+  - insert:
+      # 无人值守放行：链的初始判定是 `Ask`（`required_rules` 是完整九条），没有审批端的
+      # 机器上不放行就走不完 ask → decision → recheck → admitted 整条路。真机路径上没有这一行。
+      - { id: approval-auto, config: { allow: true } }
+      - { id: brain-native, name: brain-fast, config: {
+            brain_id: fast,
+            wake: wake/fast.yaml,
+            persona: "你是一台宇树 G1 的快脑：眼前的事你来处理，拿不准就问慢脑。",
+            model: { scripted: crates/oeh-brain/tests/scripts/g1-sim-fast.yaml },
+            oeh_home: ./run/oeh-home,
+            robot_id: g1,
+            protected_paths: [., ../bundles, ../patch, ../wake, ../providers, ../scripts, ../crates],
+            review: { every_turns: 0, on_session_end: false } } }
+      - { id: brain-native, name: brain-slow, config: {
+            brain_id: slow,
+            wake: wake/slow.yaml,
+            persona: "你是一台宇树 G1 的慢脑：快脑问你的时候，想清楚再回。",
+            model: { scripted: crates/oeh-brain/tests/scripts/slow.yaml },
+            oeh_home: ./run/oeh-home,
+            robot_id: g1,
+            protected_paths: [., ../bundles, ../patch, ../wake, ../providers, ../scripts, ../crates],
+            review: { every_turns: 0, on_session_end: false } } }

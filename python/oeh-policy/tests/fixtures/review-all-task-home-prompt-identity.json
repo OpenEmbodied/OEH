@@ -1,0 +1,11 @@
+{
+  "files": {
+    "SKILL.md": "999dea2ebd0bd86d3369119dbfab03a965e371c176626930aa5a4582bd15cf0f",
+    "gate_prompt.md": "bb4daf848208fc8c30855ef76d3dc25bcdd7ffaaa4657b459579f2c70595e4b7",
+    "teacher_context.md": "9a0a786442418f405dc77837ede16d97ba00f3a90e49d950c4627b92d6d85bce",
+    "task_context.json": "e009065c04817cdc29699153955cdf43a2205779333ef83d6f43c943f2ccb7b8",
+    "terminal_contract.md": "96947142f3b6acf58ecfe2d4ddd31a0aa09a1e8ce64e9e4e0b4a0b44e2bb8c27"
+  },
+  "prompt_sha256": "1bb708f793a36e347724633b3c1c02386f9d262f2ba194ab092106a8f43aaf57",
+  "tool_sha256": "3bc76aeeec703eddbf6115ced9c4ec8af145057df30829c245bcfa159420a5b1"
+}

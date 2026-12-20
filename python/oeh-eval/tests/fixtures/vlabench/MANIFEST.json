@@ -1,0 +1,49 @@
+{
+ "OpenWAM": {
+  "commit": "fa431ecd893ee706883e64fe5fe1464ec8cd928d",
+  "files": {
+   "LICENSE": "a41e2fae9915ae56028f8dbd0bf27995f1907613cbcd2d81a61b010ad34e9fe9",
+   "benchmarks/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "benchmarks/utils/__init__.py": "61c0389d3fafcadcdcf0f83c6cdd0da6ffde4a82751c93499d7b3200d917554a",
+   "benchmarks/utils/action_conversion.py": "a7ff51ed7194798a59f5f463bd9a50d69415b17981ad203e4e1c6563cd9a1940",
+   "benchmarks/utils/client.py": "20295a27c95656d028a766acc94629dab10f0f011a48b56851726caaf332cb50",
+   "benchmarks/utils/transport.py": "f7793c446bfa83a52f8f6672bbd9c56ee304294d10859d8ecb745bc53ff3ffb6",
+   "benchmarks/vlabench/openwam2vlabench_interface.py": "3612179fe81f3b239e8f24deab53315323888c96324d0717d3abc83a3642c952",
+   "benchmarks/vlabench/policy_config.yml": "f1b51222e5f68d5a5d7db5aa4dbd27e2c2948720c4af2d36411cf3fc2acdbb56",
+   "benchmarks/vlabench/single_eval.py": "efbd0a52150bc940f734d83c2d693073ac4d22b163d8a32933fdb529aa5d591f",
+   "benchmarks/vlabench/single_eval.sh": "02d55af3e4632691254b01600280296d10ef183743bb28e4451c1f49bc8521da",
+   "configs/dataloader/vlabench.yaml": "37aa701c17078ca30cc5fb071d5102a732090a94d25e957a68268c6046660b6c",
+   "configs/deploy.yaml": "a26d2087f02950f3d21f7af629cbf5a421d759359bab9b70962c8650e1235246",
+   "openwam/deploy/server.py": "334a2fed598c3e11b6f5782c8f070f81ba37835a00751f4a1d211bc0f6a89017",
+   "scripts/deploy.py": "eaa1751f03cf4b6120c64d09455f1fa972b000f1b64477eecbbb3b8a55b3339b",
+   "scripts/deploy.sh": "5809aad484c10aba774ace53c451742d2e0a106dc55b04fd5f41c75bac0ebdc2"
+  },
+  "license": "Apache-2.0 (OpenWAM/LICENSE)",
+  "path_in_repository": "policy/OpenWAM/OpenWAM",
+  "repository": "https://github.com/XPolicyLab/XPolicyLab.git"
+ },
+ "VLABench": {
+  "commit": "cf588fe60c0c7282174fe979f5913170cfe69017",
+  "files": {
+   "LICENSE.txt": "c28645822e5cdadf816144773ee153332449ae04aa6f0b6a6393e5611092f878",
+   "VLABench/__init__.py": "058b7b68b62e1695c02164cade5c21d41c3c67f2a58e83563deeedda93c2a694",
+   "VLABench/assets/base/default.xml": "bd62c9bebb053ebf81b25fb7469f7cdaaa433fbfb754e283689c233ebbb92507",
+   "VLABench/assets/robots/franka_emika_panda/LICENSE": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+   "VLABench/assets/robots/franka_emika_panda/panda.xml": "46e66270d5937c76edf6d799d92c74d6885247b9e940d5175d92b300e59fb05c",
+   "VLABench/configs/__init__.py": "323b4b365a53384ae576f83fcf24d8ecc15ae99a00200535e6a9510414474d0c",
+   "VLABench/configs/robot_config.json": "c8ef37e5a19dbe6e515cd85c7a07ce96ad6b3e4aa865d5ab6c76c9841d26bfa5",
+   "VLABench/configs/task_config.json": "c1009c7bd09d55b72892a6f2db0a685b23848613846961ba6028ed595ecf5f10",
+   "VLABench/envs/__init__.py": "2c7d7ae305c33c9c8dd49c230185818e93ae9c685a598848ba46b15ffd691922",
+   "VLABench/envs/dm_env.py": "953e113da7c7935999ea8f2a192b79641ed90de5d55cf3e124b8d00072c7ddd1",
+   "VLABench/evaluation/evaluator/base.py": "190cd8daa9ef70252c3346c81f89731a3dc9c7eee737b0412f229e9e26f4d540",
+   "VLABench/robots/base.py": "5f525d63a82b69a95a6ccab4c23de0b10eaa7a118c2b17c5494069833892409a",
+   "VLABench/robots/single_arm/base.py": "4adf281b0930ef3a1a241dd6699a6e1d0cf75a3a1372a85433fd38594a5fd38a",
+   "VLABench/robots/single_arm/franka.py": "337702b18c1cd0143d39171cb0e7a75eb2bd95e8605199b54b327e13f063df5f",
+   "VLABench/tasks/dm_task.py": "5e0011bf019ac2393a51560eb46750c0319a27c6b36074a3bcf4a6bb04b9e109",
+   "VLABench/utils/utils.py": "aac96c8174f783c92e3fac32e95d1e1949adc4c960dc274048082c6304741bb4"
+  },
+  "license": "MIT (VLABench/LICENSE.txt); assets/robots/franka_emika_panda/ Apache-2.0 (its LICENSE)",
+  "path_in_repository": ".",
+  "repository": "https://github.com/OpenMOSS/VLABench.git"
+ }
+}

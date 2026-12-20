@@ -1,0 +1,4 @@
+# 机器人在进程外：`python/oeh-adapter-unitree` 通过 `plugin/register` 提供 lowstate /
+# head_rgb / usb_rgb 三条流和八条能力里它拿得到的那几条。见 bundles/dev-adapter.yaml。
+bundles: [dev-adapter]
+patch: []

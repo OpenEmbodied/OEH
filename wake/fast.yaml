@@ -1,0 +1,14 @@
+default: accumulate
+rules:
+  obs/speech: wake
+  obs/gesture: wake
+  obs/person: wake
+  obs/surprise: steer
+  safety/estop: interrupt
+  safety/fsm: steer
+  act/refused: steer
+  brain/answer: steer
+  brain/*: ignore
+  plugin/*: ignore
+  capability/*: ignore
+budget: { max_consecutive_wakes: 3, min_interval_ms: 500 }

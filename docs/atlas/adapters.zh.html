@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>适配器与能力</title>
+<meta name="claude:search" content="机器人本体、仿真器或任意设备如何接到 OpenEmbodied Harness 内核之下。内容包括：适配器声明什么（流、能力、心跳），CapabilitySpec 与 Executor 契约，参数校验，五个内置能力以及适配器可以替换其中哪一个，帧与事件，从适配器一侧看一次执行的全过程（接受、心跳、结果、取消、租约到期、断连），为什么连接断开与插件被销毁是同一个事件，机器人状态机与急停，以及 Rust 和 Python 中最小的可运行适配器。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="adapters.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>接缝</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="adapters.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">接缝 · 下方的总线</span>
+  <h1>适配器与能力</h1>
+  <p class="lede">内核从不使用厂商协议。本体、仿真器或其他设备都通过适配器接入。适配器是一个插件：向上发布设备的流，向下执行设备的能力。本页讲适配器要声明什么，一次执行期间它必须做什么，以及适配器卡住、出错或消失时内核保证什么。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-proto/src/manifest.rs</code><code>crates/oeh-proto/src/rpc.rs</code><code>crates/oeh-admission/src/capability.rs</code><code>crates/oeh-admission/src/execution.rs</code><code>crates/oeh-admission/src/builtin/</code><code>crates/oeh-rpc/src/remote.rs</code><code>crates/oeh-rpc/src/handlers/</code><code>crates/oeh-kernel/src/fsm.rs</code><code>crates/oeh-distill/src/</code><code>python/oeh-sdk/oeh_sdk/</code></div>
+
+  <h2>适配器声明什么</h2>
+  <p>对内核来说，适配器就是一个普通插件，会成为一条纤程（见<a href="kernel.zh.html">内核装配</a>）。它有两种形式。进程内适配器实现 Rust 的 <code>Plugin</code> trait（<code>manifest</code> 和 <code>apply</code>），在配置档里占一行。进程外适配器通过边界调用 <code>plugin/register</code>（见<a href="protocol.zh.html">边界协议与 SDK</a>），内核据此建出同样的纤程。两种形式都提供三个面。</p>
+  <figure>
+    <svg viewBox="0 0 880 330" role="img" aria-label="三列。左边是内核，含帧存储、能力注册表和纤程监视器。中间是适配器，有三个面：流、能力和健康状态。右边是下方的总线。流从总线向上经适配器流入帧存储；能力的 execute 和 cancel 从注册表向下流到适配器，再到总线；心跳从适配器流向纤程监视器。">
+      <defs>
+        <marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="20" y="20" width="200" height="290" rx="12" style="fill:color-mix(in srgb, var(--l-kernel) 8%, var(--surface));stroke:var(--l-kernel)"/>
+        <rect x="440" y="20" width="200" height="290" rx="12" style="fill:color-mix(in srgb, var(--l-seams, var(--l-surfaces)) 10%, var(--surface));stroke:var(--l-seams, var(--l-surfaces))"/>
+        <rect x="740" y="20" width="120" height="290" rx="12" fill="none" stroke="currentColor" stroke-dasharray="4 4"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="44">内核</text><text x="540" y="44">适配器</text><text x="800" y="44">总线</text>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="800" y="150">厂商软件栈、</text><text x="800" y="168">仿真器、</text><text x="800" y="186">设备驱动</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.1">
+        <rect x="36" y="64" width="168" height="64" rx="8"/><rect x="36" y="140" width="168" height="64" rx="8"/><rect x="36" y="216" width="168" height="64" rx="8"/>
+        <rect x="456" y="64" width="168" height="64" rx="8"/><rect x="456" y="140" width="168" height="64" rx="8"/><rect x="456" y="216" width="168" height="64" rx="8"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="92">帧存储</text><text x="120" y="168">能力注册表</text><text x="120" y="244">纤程监视器</text>
+        <text x="540" y="92">流</text><text x="540" y="168">能力</text><text x="540" y="244">健康状态</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor" opacity="0.8">
+        <text x="120" y="110">帧、事件</text><text x="120" y="186">准入、租约</text><text x="120" y="262">plugin/state, robot/health</text>
+        <text x="540" y="110">StreamSpec、帧</text><text x="540" y="186">CapabilityDecl, Executor</text><text x="540" y="262">heartbeat_ms</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#fa)">
+        <path d="M452 96H208"/>
+        <path d="M208 160H452"/>
+        <path d="M452 184H208"/>
+        <path d="M452 248H208"/>
+        <path d="M736 96H628"/>
+        <path d="M628 172H736"/>
+        <path d="M736 248H628"/>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="330" y="88">帧、event/emit</text>
+        <text x="330" y="152">capability/execute, cancel</text>
+        <text x="330" y="176">capability/heartbeat, result</text>
+        <text x="330" y="240">plugin/heartbeat</text>
+        <text x="682" y="88">传感器数据</text><text x="682" y="164">命令</text><text x="682" y="240">状态</text>
+      </g>
+    </svg>
+    <figcaption>适配器的三个面。箭头表示流向。内核与适配器之间的流走边界协议。适配器与总线之间的流走设备自己的协议，内核看不到。</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <thead><tr><th>面</th><th>声明位置</th><th>字段</th></tr></thead>
+    <tbody>
+      <tr><td>上行的流</td><td><code>Manifest.streams</code>，即 <code>StreamSpec</code> 的列表</td><td><code>stream_id</code>、<code>schema</code>、<code>nominal_hz</code>、<code>tier</code>（<code>small</code> 或 <code>large</code>）。</td></tr>
+      <tr><td>下行的能力</td><td><code>PluginRegister.capabilities</code>，即 <code>CapabilityDecl</code> 的列表</td><td><code>name</code>、<code>class</code>、<code>risk_level</code>、<code>params_schema</code>、<code>lease_ttl_s</code>。内核回报注册表时会加上 <code>provider</code> 和 <code>overridable</code>。</td></tr>
+      <tr><td>健康状态</td><td><code>PluginRegister.heartbeat_ms</code></td><td>心跳周期，0 表示用内核默认值。健康状态的其余部分由内核观测，不由适配器声明。</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>Manifest</code> 的其余字段是 <code>name</code>、<code>inject</code>、<code>provide</code> 和可选的 <code>config_schema</code>。<code>PluginRegister</code> 还带一个自由格式的 <code>config</code>。回复（<code>PluginRegisterResult</code>）给出 <code>fiber_id</code>、<code>state</code>、可选的 <code>error</code>、内核实际采用的 <code>heartbeat_ms</code>，以及每个已声明的流对应的一个 <code>StreamChannel</code>（<code>stream_id</code>、<code>channel</code>、<code>schema_id</code>）。</p>
+  <div class="callout"><p><strong>健康状态靠观测得出。</strong>内核对适配器观测三件事。纤程状态（<code>pending</code>、<code>active</code>、<code>failed</code>、<code>disposed</code>）以 <code>plugin/state</code> 广播，并由 <code>robot/health</code> 列出。心跳的期限是三个周期（见<a href="protocol.zh.html">协议页</a>）。流的新鲜度是最新一帧的年龄：<code>robot/health</code> 以 <code>age_ms</code> 报告它，<code>distill-watchdog</code> 会把过期的流变成 <code>health/stale</code> 事件，内核的其他部分据此行动。</p></div>
+
+  <h2>能力</h2>
+  <p>能力是脑可以请求内核去做的一件事。<code>CapabilitySpec</code> 是它的静态描述，定义在 <code>crates/oeh-admission/src/capability.rs</code>。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>字段</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>name</code></td><td>注册表的键。同名再次注册会以 <code>AlreadyRegistered</code> 拒绝，下文那一种替换情形除外。</td></tr>
+      <tr><td><code>class</code></td><td><code>motion</code>、<code>speech</code>、<code>query</code> 或 <code>control</code>。这是一个粗粒度分组，规则可以整组寻址。只有 <code>motion</code> 执行会占用唯一的运动槽，把状态机推到 <code>ACTING</code>，并在运行期间被复查。</td></tr>
+      <tr><td><code>risk_level</code></td><td><code>none</code>、<code>low</code>、<code>medium</code> 或 <code>high</code>，有顺序。规则比较这些等级。例如急停生效期间，<code>rule-estop</code> 只放行 <code>none</code>。</td></tr>
+      <tr><td><code>params_schema</code></td><td>一份 JSON schema，在规则链运行前检查。这里被拒绝的结果是 <code>act/refused</code>，阶段为 <code>vocabulary</code>。</td></tr>
+      <tr><td><code>lease_ttl_s</code></td><td>一次运行中的执行最多可以多久没有心跳。spec 中缺省该字段时，Rust 默认值是 5.0。省略该字段的线上声明到达时为 0，而 0 或更小的值（或非有限值）表示没有租约：租约扫描会跳过这次执行。</td></tr>
+      <tr><td><code>overridable</code></td><td>适配器的 speech 能力能否接管这个名字。只有内置的 <code>say</code> 为真。远端声明不能设置它。</td></tr>
+    </tbody>
+  </table></div>
+  <p>没有表示独占的字段。独占的资源是运动槽：内核只保留一个活动运动，准入另一个运动会抢占正在运行的那个（见<a href="admission.zh.html">准入与执行</a>）。speech、query 和 control 的执行不使用运动槽。</p>
+
+  <h3>Executor 契约</h3>
+  <p>执行器是能力背后的代码。它是一个 trait 对象，与 spec 一起注册。</p>
+  <pre><code>pub trait Executor: Send + Sync {
+    fn execute(&amp;self, call: ExecutionCall, ctx: ExecCtx) -&gt; BoxFuture&lt;ExecOutcome&gt;;
+
+    fn stop(&amp;self, proposal_id: &amp;ProposalId) -&gt; BoxFuture&lt;()&gt; {
+        let _ = proposal_id;
+        Box::pin(async {})
+    }
+}</code></pre>
+  <ul>
+    <li><code>execute</code> 必须立即返回。实际工作在它返回的 future 里进行。调用本身或 future 中的 panic 会被捕获，变成失败的结果。</li>
+    <li><code>ExecutionCall</code> 含有 <code>capability</code>、<code>params</code> 和 <code>proposal</code>。两处 <code>params</code> 都是规则链钳制之后的值，两者相等，读哪个都行。</li>
+    <li><code>ExecCtx</code> 提供 <code>trace_id</code>、<code>proposal_id</code>、<code>heartbeat()</code>、<code>is_cancelled()</code> 和可等待的 <code>cancelled()</code>。trait 上没有单独的取消方法。取消以 <code>ExecCtx</code> 标志的形式传给执行器。</li>
+    <li><code>ExecOutcome</code> 是 <code>{ok, result, error}</code>。</li>
+    <li><code>stop</code> 是另一个调用。只有租约到期时，内核才会对拥有该次执行的执行器调用它，并且不等待返回。默认实现什么也不做。</li>
+  </ul>
+  <p>执行可以被取消的原因就是 <code>CancelReason</code> 的各个字符串：<code>stop</code>、<code>fsm</code>、<code>estop</code>、<code>rules</code>、<code>lease expired</code>、<code>adapter disconnected</code> 和 <code>preempted</code>。它们出现在结束一次执行的 <code>act/*</code> 事件中，也出现在脑看到的结果里。</p>
+
+  <h3>注册表与校验</h3>
+  <p><code>CapabilityRegistry</code> 把名字映射到 spec、执行器和提供方。<code>register</code> 把能力登记在提供方 <code>kernel</code> 之下。<code>register_from</code> 指定另一个提供方，远程插件就是这样以清单中的名字出现的。两者都返回一个 <code>Disposer</code>，它只移除那一次注册。<code>get</code>、<code>list</code> 和 <code>list_entries</code> 用来读取。<code>generation()</code> 是每次变化都会递增的计数器，脑可以借此低成本地判断自己的工具表是否过时。<code>kernel</code> 以外的提供方会在日志中留下 <code>capability/registered</code> 和 <code>capability/unregistered</code> 事件。</p>
+  <p><code>validate_params</code> 实现了 JSON schema 的一个小子集。它不认识的内容一律忽略，空的或非对象的 schema 接受任何值。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>关键字</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td><code>type</code></td><td><code>object</code>、<code>array</code>、<code>string</code>、<code>boolean</code>、<code>number</code> 或 <code>integer</code>。整数检查接受 <code>1.0</code>。</td></tr>
+      <tr><td><code>enum</code></td><td>值必须等于所列值之一。</td></tr>
+      <tr><td><code>minimum</code>、<code>maximum</code></td><td>适用于任何数值。</td></tr>
+      <tr><td><code>properties</code></td><td>所列的每个属性会被递归校验。数组的 <code>items</code> 不检查。</td></tr>
+      <tr><td><code>required</code></td><td>必须存在的属性名。</td></tr>
+      <tr><td><code>additionalProperties</code></td><td>只有值 <code>false</code> 起作用：未知的键会被拒绝。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>内置能力</h3>
+  <p><code>admission</code> 插件注册五个不需要硬件的能力，<code>lease_ttl_s</code> 都是 5.0（<code>crates/oeh-admission/src/builtin/admission.rs</code>）。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>名称</th><th>类别，风险</th><th>作用</th><th>适配器能否替换</th></tr></thead>
+    <tbody>
+      <tr><td><code>say</code></td><td>speech，none</td><td>接收 <code>{text}</code>，记入 <code>act/result</code>。并不会真的发声。</td><td>能，用 <code>speech</code> 类的能力。</td></tr>
+      <tr><td><code>ask_human</code></td><td>speech，none</td><td>接收 <code>{question}</code> 并记录。</td><td>不能。</td></tr>
+      <tr><td><code>ask_slow_brain</code></td><td>query，none</td><td>接收 <code>{q}</code>，写入一条 <code>brain/ask</code> 事件，<code>q</code> 截断到 1 KiB。</td><td>不能。</td></tr>
+      <tr><td><code>stop</code></td><td>control，none</td><td>以原因 <code>stop</code> 取消正在运行的运动。</td><td>不能。</td></tr>
+      <tr><td><code>recover</code></td><td>control，high</td><td>把 <code>EMERGENCY_STOP</code> 或 <code>FAULT</code> 经 <code>RECOVERING</code> 转到 <code>STANDING</code>。在其他状态下会失败。</td><td>不能。</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>crates/oeh-admission/tests/override.rs</code> 固定了替换规则。带扬声器的设备有真正的声音，内置的 <code>say</code> 只是在真实设备接入之前占住这个名字。适配器注册名为 <code>say</code> 的 speech 能力后，内置的让位，注册表写入 <code>capability/overridden</code>。适配器的注册被销毁时，内置的随 <code>capability/restored</code> 回来。第二个适配器不能从第一个手里夺走 <code>say</code>。其他任何名字的冲突（包括另外四个内置能力）都会让整个 <code>plugin/register</code> 失败，这样被停止的一方永远不会掌握停止本身。<a href="admission.zh.html#overrides">准入页</a>也总结了同样的规则。</p>
+
+  <h2>流、帧与事件</h2>
+  <p>流是一串有名字的帧。内核在帧存储里为每个流保留一个最近帧的环，大小是 <code>nominal_hz</code> 乘以窗口，并限制在 8 到 65,536 帧之间。帧不进世界日志，事件用 <code>FrameRef</code>（<code>stream_id</code>、<code>frame_seq</code>、<code>t_kernel</code>）指向它们。见<a href="world-log.zh.html">世界日志与观测</a>。</p>
+  <ul>
+    <li><strong>进程内。</strong><code>FrameStore::register(spec)</code> 打开流并返回一个 disposer。<code>ingest(stream_id, payload, t_source)</code> 添加一帧。存储在同一把锁内分配 <code>frame_seq</code> 和 <code>t_kernel</code>，所以两者的顺序始终一致。</li>
+    <li><strong>进程外。</strong>适配器在清单中声明流。回复为每个流给出一个共享内存的 <code>channel</code>。适配器把原始字节发布到那里（<code>FramePublisher</code>，位于 <code>oeh_sdk.frames</code>，需要 <code>frames</code> 这个 extra），内核为每个流起一个线程，把它们摄入同一个帧存储。此后远程流与本地流没有区别。适配器从回复中读取 channel 名，不自己拼，因为名字里带有每次运行的标记。</li>
+    <li><strong>每个流只有一个方向。</strong>远程适配器发布的流不会有内核出口，否则会把它自己的帧又送回去。如果某个流名已被本地生产者占用，注册会失败。</li>
+  </ul>
+  <p>适配器也用 <code>event/emit</code> 写事件。参数是 <code>kind</code>、<code>payload</code>、可选的 <code>salience</code>（默认 100）、<code>collapse_key</code> 和 <code>trace_id</code>，回复是事件的 <code>seq</code>。内核把 <code>source</code> 设为 <code>rpc:</code> 加连接的名字，在 <code>plugin/register</code> 之后这个名字就是清单中的名字。客户端不能自行选择。</p>
+  <p><code>kind</code> 的格式是 <code>&lt;prefix&gt;/&lt;name&gt;</code>，前缀取自固定列表 <code>obs</code>、<code>act</code>、<code>safety</code>、<code>health</code>、<code>brain</code>、<code>plugin</code>、<code>patch</code>、<code>capability</code>。其他子系统所依赖的事实由内核自己保管。<code>event/emit</code> 回答 <code>REFUSED</code> 的有：所有以 <code>act/</code> 或 <code>capability/</code> 开头的 kind，以及 <code>safety/fsm</code>、<code>safety/tamper_attempt</code>、<code>safety/adapter_lost</code> 和 <code>safety/auth_refused</code>。其他任何合法的 kind 都会被接受，包括 <code>safety/estop</code>，因为外部急停按钮可以是一个 RPC 客户端。<code>kind</code>、<code>collapse_key</code> 和 <code>trace_id</code> 各自最多 256 字节，事件保留的字节数也有上限（默认 64 KiB，即 <code>max_event_bytes</code>）。</p>
+
+  <h2>一次执行，从适配器一侧看</h2>
+  <p>下面的时序是远程适配器对一个获准的提案所看到的过程。一次执行有一个起点和四种结束方式。是否运行的决定在更早的链中作出，见<a href="admission.zh.html">准入与执行</a>。</p>
+  <figure>
+    <svg viewBox="0 0 880 560" role="img" aria-label="左边的内核与右边的适配器之间的时序。内核发送 capability/execute，适配器回复 accepted。适配器工作期间发送 capability/heartbeat 通知，最后以一条 capability/result 通知结束。取消时，内核发送 capability/cancel，适配器仍可在宽限期内再发一个结果。租约到期时，内核发送原因为 lease expired 的 capability/cancel，且不等待。连接关闭时，内核立即取消这次执行。">
+      <defs>
+        <marker id="fb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="70" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-kernel) 12%, var(--surface));stroke:var(--l-kernel)"/>
+        <rect x="640" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-seams, var(--l-surfaces)) 12%, var(--surface));stroke:var(--l-seams, var(--l-surfaces))"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="155" y="37">内核</text><text x="725" y="37">适配器</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 5" stroke-opacity="0.5">
+        <line x1="155" y1="50" x2="155" y2="545"/><line x1="725" y1="50" x2="725" y2="480"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="2 6" stroke-opacity="0.3">
+        <line x1="20" y1="154" x2="860" y2="154"/><line x1="20" y1="214" x2="860" y2="214"/><line x1="20" y1="290" x2="860" y2="290"/><line x1="20" y1="396" x2="860" y2="396"/><line x1="20" y1="462" x2="860" y2="462"/>
+      </g>
+      <g font-size="11" font-weight="600" letter-spacing="1.2" fill="currentColor" opacity="0.7">
+        <text x="20" y="76">开始</text><text x="20" y="176">运行</text><text x="20" y="236">结果</text><text x="20" y="312">取消</text><text x="20" y="418">租约</text><text x="20" y="484">断连</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#fb)">
+        <path d="M160 100H718"/>
+        <path d="M720 136H162" stroke-dasharray="5 4"/>
+        <path d="M720 196H162"/>
+        <path d="M720 256H162"/>
+        <path d="M160 332H718"/>
+        <path d="M720 374H162"/>
+        <path d="M160 440H718"/>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="440" y="92" class="mono">capability/execute</text>
+        <text x="440" y="128" class="mono">{accepted: true}</text>
+        <text x="440" y="188" class="mono">capability/heartbeat</text>
+        <text x="440" y="248" class="mono">capability/result</text>
+        <text x="440" y="324" class="mono">capability/cancel</text>
+        <text x="440" y="366" class="mono">capability/result</text>
+        <text x="440" y="432" class="mono">capability/cancel</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor" opacity="0.8">
+        <text x="440" y="76">请求：exec_id, capability, params, proposal, lease_ttl_s</text>
+        <text x="440" y="116">在 execute_accept_ms（2000 ms）内回复</text>
+        <text x="440" y="174">通知，处理函数运行期间重复发送，每条都会续租</text>
+        <text x="440" y="234">通知：exec_id, ok, result, error。内核写入 act/result</text>
+        <text x="440" y="310">通知：原因为 cancelled。act/cancelled 已先记录</text>
+        <text x="440" y="352">可选，在 cancel_grace_ms（500 ms）内。结果仍为 Cancelled</text>
+        <text x="440" y="416">通知：原因为 lease expired。内核不等待</text>
+                <text x="440" y="496">连接关闭。act/cancelled 记录原因 adapter disconnected，</text>
+        <text x="440" y="514">运动槽被释放，并写入 safety/adapter_lost。不调用 stop。</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1.6" fill="none">
+        <path d="M715 470L735 490M735 470L715 490"/>
+      </g>
+    </svg>
+    <figcaption>适配器所经历的一次执行。实线箭头是请求和通知，虚线箭头是回复。下面四个分区是“结果”的替代情形，不是它之后的步骤。</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>接受。</strong><code>capability/execute</code> 到达，带有 <code>exec_id</code>（即提案 id）和已钳制的 <code>params</code>。回复 <code>{accepted: true}</code>，时限是 <code>execute_accept_ms</code>，并在后台开始工作。回复 <code>{accepted: false, reason}</code>，或超时未回复，这次执行就以失败结束。内核在发送请求之前就先记下结果的槽位，所以再快的适配器也不会丢结果。</div></li>
+    <li><div><strong>心跳。</strong>处理函数运行期间发送 <code>capability/heartbeat {exec_id}</code>。租约从最后一次心跳算起，没有心跳则从开始算起。扫描每隔 <code>lease_check_ms</code>（100 ms）运行一次，使年龄超过 <code>lease_ttl_s</code> 的执行到期。它与 <code>plugin/heartbeat</code> 是两种不同的心跳，后者维持整条纤程存活。</div></li>
+    <li><div><strong>结果。</strong>发送一次 <code>capability/result {exec_id, ok, result, error}</code>。内核记录 <code>act/result</code>，脑看到 <code>executed</code> 或 <code>failed</code>。第二个结果，或针对未知 <code>exec_id</code> 的结果，会被丢弃。</div></li>
+  </ol>
+  <h3>执行提前结束的几种方式</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>原因</th><th>内核做什么</th><th>适配器应该做什么</th></tr></thead>
+    <tbody>
+      <tr><td>取消：<code>stop</code>、<code>fsm</code>、<code>estop</code>、<code>rules</code>，或被更新的运动 <code>preempted</code></td><td>认领这次执行，记录 <code>act/cancelled</code>（或 <code>act/preempted</code>），设置 <code>ExecCtx</code> 标志，发送 <code>capability/cancel</code>，并等待 <code>cancel_grace_ms</code> 看是否有结果。</td><td>停下设备并尽快返回。取消只是建议性的，如何停由适配器决定。无论结果怎么写，脑看到的都是带内核所给原因的 <code>Cancelled</code>，也不会写入 <code>act/result</code>。</td></tr>
+      <tr><td>租约到期</td><td>记录 <code>act/lease_expired</code>，设置取消标志，并调用执行器自己的 <code>stop</code>，不等待。对远程适配器，这个调用会发出 <code>capability/cancel</code>，原因为 <code>lease expired</code>，上面的普通取消也会一并发出。运动会一直占着运动槽，直到执行结束或 <code>lease_grace_ms</code>（500 ms）过去，然后丢弃注册，把状态机交还。</td><td>把针对同一个 <code>exec_id</code> 的重复取消当作一次。丢弃之后才到的结果不起作用。</td></tr>
+      <tr><td>连接断开</td><td>不等租约。该连接上每个正在运行的执行都以原因 <code>adapter disconnected</code> 取消，运动槽立刻释放，<code>safety/adapter_lost</code> 点明该插件及其各次执行。<code>crates/oeh-rpc/tests/disconnect_release.rs</code> 检查了这一点，包括结果不取决于哪一方先发现。</td><td>已经没有东西能送达它。重连后必须重新注册。</td></tr>
+    </tbody>
+  </table></div>
+  <p>如果插件心跳停了而连接仍然开着，纤程会在三个周期后被销毁，它的能力也离开注册表。该路径见<a href="protocol.zh.html">协议页</a>。</p>
+
+  <h2>构造上可逆</h2>
+  <p><code>crates/oeh-rpc/src/remote.rs</code> 的模块注释说了一个想法：任何跨越进程边界的东西，仍然必须是可逆的效果。<code>RemotePlugin::apply</code> 把每条声明变成一个带已登记撤销动作的步骤。对流来说，这些步骤是标记它为远程、在帧存储中注册它、启动它的摄入线程。能力用 <code>register_from</code> 登记在插件的名字之下。<code>provide</code> 中的名字成为一个服务条目。纤程被销毁时，内核按相反顺序执行撤销步骤，所以摄入线程会先于流的注销而停止。</p>
+  <p>有三条路通向这次销毁：客户端调用 <code>plugin/unregister</code>，插件心跳超时，或连接关闭。它们共用同一套清理，所以内核没有专门处理适配器消失的代码。三种情形的可见结果相同：能力离开 <code>robot/capabilities</code>，流离开 <code>stream/list</code>，<code>capability/unregistered</code> 被记录，被该适配器替换的内置 <code>say</code> 随 <code>capability/restored</code> 回来。连接断开只多出上表所示的执行释放。</p>
+  <p>同一段模块注释还解释了谁持有谁。纤程树持有插件，插件只弱持有连接，因为树从不丢弃已销毁的行，强引用会让反复重连的适配器的每一个连接都留在内存里。注册表持有执行器，执行器强持有连接，因为它必须随时能发送。它的生命周期由注册的 disposer 限定。如果纤程激活时连接已经没了，<code>apply</code> 会失败：没人能执行的能力比没有能力更糟。进程内适配器遵循同样的模式，<code>mock-executor</code> 就是这样做的，它把每次注册的 disposer 交给 <code>ctx.on_dispose</code>。</p>
+
+  <h2>状态机、停止标志与提炼器</h2>
+  <h3>状态机</h3>
+  <p>内核维护一个机器人状态机（<code>RobotFsm</code>，位于 <code>crates/oeh-kernel/src/fsm.rs</code>），有七个状态：<code>BOOT</code>、<code>STANDING</code>、<code>ENGAGED</code>、<code>ACTING</code>、<code>EMERGENCY_STOP</code>、<code>FAULT</code> 和 <code>RECOVERING</code>。只有 <code>STANDING</code>、<code>ENGAGED</code> 和 <code>ACTING</code> 允许运动，在其他状态下 <code>rule-fsm</code> 会拒绝运动能力。每次转移都会更新 <code>fsm</code> 状态寄存器，并追加 <code>safety/fsm {from, to, reason}</code>。每条边都有唯一的驱动者，记在 <code>admission.rs</code> 的开头和 <code>fsm_driver.rs</code> 中。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>转移</th><th>驱动者</th><th>时机</th></tr></thead>
+    <tbody>
+      <tr><td><code>BOOT</code> &rarr; <code>STANDING</code></td><td><code>distill-fsm</code></td><td><code>lowstate</code> 帧报告 <code>rl_policy_active</code>，且 <code>gravity_proj_z</code> 不高于 <code>stand_gravity_z</code>（默认 -0.85）。固定底座本体的配置包使用其他触发条件，例如 <code>rule-eef-target</code>，在第一个有效的 <code>obs/eef</code> 事件上触发。</td></tr>
+      <tr><td><code>STANDING</code> &rarr; <code>ENGAGED</code> &rarr; <code>ACTING</code></td><td>准入</td><td>一个运动获准。这两步在它开始之前完成。抢占另一个运动的运动会发现状态机已在 <code>ACTING</code>，就保持不动。</td></tr>
+      <tr><td><code>ACTING</code> &rarr; <code>STANDING</code></td><td>准入</td><td>最后一个运动因任何原因结束，被抢占的情形除外，因为此时由后继者持有 <code>ACTING</code>。</td></tr>
+      <tr><td>允许运动的状态 &rarr; <code>EMERGENCY_STOP</code></td><td><code>distill-fsm</code></td><td><code>gravity_proj_z</code> 升到 <code>tipping_gravity_z</code>（默认 -0.6）之上。</td></tr>
+      <tr><td>任意状态 &rarr; <code>FAULT</code></td><td><code>distill-fsm</code></td><td>出现 <code>health/stale</code>，其中 <code>stale: true</code>，针对它所监视的流（默认 <code>lowstate</code>）。</td></tr>
+      <tr><td><code>FAULT</code> &rarr; <code>RECOVERING</code> &rarr; <code>STANDING</code></td><td><code>distill-fsm</code></td><td>流重新变新鲜，且仅限 <code>distill-fsm</code> 自己引发的故障。</td></tr>
+      <tr><td><code>EMERGENCY_STOP</code> 或 <code>FAULT</code> &rarr; <code>RECOVERING</code> &rarr; <code>STANDING</code></td><td><code>recover</code> 能力</td><td>由操作员或审批方提议。它风险高，在其他状态下 <code>rule-fsm</code> 会拒绝它。</td></tr>
+    </tbody>
+  </table></div>
+  <p>对适配器作者有两个要紧的后果。在名为 <code>lowstate</code>、schema 为 <code>oeh.LowState@json</code> 的流送来第一帧可用数据之前，状态机一直停在 <code>BOOT</code>，不会准入任何运动。如果用 <code>distill-watchdog</code> 监视这个流（<code>bundles/base.yaml</code> 就是这样做的），适配器之后的沉默会使状态机转到 <code>FAULT</code>。两者都是有意为之：没有本体姿态的报告，本体就不能动。当状态机因准入以外的一方写入的事件离开 <code>ACTING</code> 时，准入会以原因 <code>fsm</code> 取消正在运行的运动。</p>
+  <h3>急停</h3>
+  <p>急停的权威在内核之外：由一个独立的监听器写一个标志文件。两个读取者盯着这个文件。<code>distill-estop</code> 每隔 <code>period_ms</code>（50 ms）轮询一次，写入 <code>estop</code> 寄存器，且只在每次变化时追加 <code>safety/estop {engaged, flag_path}</code>。准入在取快照时也会自己检查这个文件，并把两者用 OR 合并。标志置位期间，<code>rule-estop</code> 会拒绝所有风险高于 <code>none</code> 的能力，所以 <code>say</code>、<code>ask_human</code> 和 <code>stop</code> 仍能运行，<code>recover</code> 不能。<code>safety/estop</code> 事件只要没有写 <code>engaged: false</code>，就会以原因 <code>estop</code> 取消正在运行的运动。两处配置的路径必须相等，否则准入拒绝启动。这个标志本身不会把状态机推到 <code>EMERGENCY_STOP</code>。它取消运动并收紧规则，而写入该状态的唯一代码是上面的倾倒检查。</p>
+  <h3>提炼器</h3>
+  <p>提炼器是适配器一侧的归约器。它是一个 id 以 <code>distill-</code> 开头的内核插件，订阅帧存储中的某个流（在摄入线程上的同步回调，必须很短），或观察世界日志。它把小的事实写入状态寄存器，并为变化追加事件。上面的三个是例子，看门狗和停止标志读取器都只在边沿上触发：<code>distill-watchdog</code>（把流的年龄变成 <code>fresh.&lt;stream&gt;</code> 状态键和 <code>health/stale</code>）、<code>distill-fsm</code> 和 <code>distill-estop</code>。原始的流在这里变成规则和脑所读取的状态。其机制见<a href="world-log.zh.html">世界日志与观测</a>。</p>
+
+  <h2>最小的适配器</h2>
+  <p>仓库里有两个插件，展示了不需要硬件的完整适配器。</p>
+  <div class="cards two">
+    <div class="card"><h3>mock-stream</h3><p><code>crates/oeh-kernel/src/builtin/mock_stream.rs</code>。注册一个 <code>StreamSpec</code>（tier 为 <code>small</code>），把 disposer 交给 <code>ctx.on_dispose</code>，调用 <code>ingest</code>，间隔 <code>1/hz</code> 秒。载荷是小端计数器，或一条 <code>LowState</code> 记录（当 <code>payload: lowstate</code> 时）。它会拒绝非有限的 <code>hz</code>。</p></div>
+    <div class="card"><h3>mock-executor</h3><p><code>crates/oeh-admission/src/builtin/mock_executor.rs</code>。从配置中取一个 <code>CapabilitySpec</code> 列表，注入 <code>admission</code>，并为它们全部注册同一个 <code>MockExecutor</code>。执行器每隔 <code>heartbeat_ms</code>（50）发一次心跳，在 <code>duration_s</code>（0.2，或 <code>params.duration_s</code>）后结束，被取消时提前返回。它的 <code>stop</code> 会记录内核停止了哪些执行。</p></div>
+  </div>
+  <p>两者都是配置档中的行。<code>bundles/dev-mock.yaml</code> 就是这样接上一个假本体、一个 500 Hz 的姿态流，以及一个租约为 2 s 的 <code>walk</code> 能力：</p>
+  <pre><code>- { id: mock-stream, config: { stream_id: lowstate, hz: 500.0, payload: lowstate } }
+- { id: mock-executor, config: { capabilities: [ { name: walk, class: motion, risk_level: medium, params_schema: { type: object, properties: { vx: { type: number }, duration_s: { type: number } } }, lease_ttl_s: 2.0 } ], duration_s: 0.5 } }</code></pre>
+  <p><code>bundles/base.yaml</code> 有意不放这两行。真实的适配器从外部注册流和能力，留下的模拟执行器会与真实名字冲突。能力还必须列在 <code>rule-whitelist</code> 那一行里，脑才能使用（见<a href="rules.zh.html">规则目录</a>）。<code>bundles/dev-mock-rpc.yaml</code> 为下面的例子把 <code>wave</code> 加进了这个列表。</p>
+
+  <h3>Python 路线</h3>
+  <p>进程外适配器使用 <code>Plugin</code> 类，来自 <code>python/oeh-sdk</code>。装饰器声明一个能力及其处理函数。<code>register</code> 发送清单和声明，然后启动 <code>plugin/heartbeat</code> 循环。SDK 自己接受每个 <code>capability/execute</code>，在一个任务里运行处理函数，并把返回值变成 <code>capability/result</code>：带结果的 <code>ok: true</code>，或<code>ok: false</code> 加上异常的 <code>repr</code>。<code>ctx.cancelled</code> 是一个 <code>asyncio.Event</code>，由 <code>capability/cancel</code> 置位。一个 <code>Client</code> 一次只服务一个 <code>Plugin</code>。</p>
+  <pre><code>import asyncio
+from oeh_sdk import Client, Plugin, StreamDecl
+
+plugin = Plugin(name="py-arm",
+                streams=[StreamDecl("arm_state", "oeh.ArmState", 50.0)],
+                heartbeat_ms=1000)
+
+@plugin.capability("wave", "motion", "low",
+                   {"type": "object",
+                    "properties": {"times": {"type": "integer", "minimum": 1, "maximum": 5}},
+                    "required": ["times"], "additionalProperties": False},
+                   lease_ttl_s=2.0)
+async def wave(params, ctx):
+    for _ in range(params["times"]):
+        if ctx.cancelled.is_set():         # capability/cancel arrived
+            return {"stopped": True}
+        ctx.heartbeat()                    # renew the lease
+        await asyncio.sleep(0.5)           # one wave of the arm
+    return {"waved": params["times"]}
+
+async def main():
+    client = await Client.connect_uds("./run/oeh.sock")
+    await plugin.register(client)
+    await client.call("event/emit", {"kind": "health/arm_ready", "payload": {}})
+    await plugin.disposed.wait()           # set when the kernel disposes the fiber
+
+asyncio.run(main())</code></pre>
+  <p><code>arm_state</code> 的帧应发往 <code>plugin.channels["arm_state"].channel</code>。内核不记录被取消执行的结果，所以取消时返回的 dict 只供适配器自己使用。SDK 中 <code>lease_ttl_s</code> 的默认值是 0，即没有租约，因此任何运行时间超过片刻的能力都要设置它。</p>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>在调用适配器之前作出决定的那条链。</span></a>
+    <a class="s" href="protocol.zh.html"><b>边界协议与 SDK</b><span>线上格式、方法表和 Python 客户端。</span></a>
+    <a class="k" href="world-log.zh.html"><b>世界日志与观测</b><span>适配器之上的帧、事件和提炼器。</span></a>
+    <a class="k" href="kernel.zh.html"><b>内核装配</b><span>纤程、效果和配置档的行。</span></a>
+    <a class="c" href="rules.zh.html"><b>规则目录</b><span>适配器会遇到的白名单、fsm、estop 和钳制规则。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

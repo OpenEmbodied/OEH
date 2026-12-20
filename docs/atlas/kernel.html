@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kernel assembly</title>
+<meta name="claude:search" content="How the OEH kernel process is assembled and run. Covers the Plugin trait and its manifest, compile-time plugin registration, profile rows and fibers, the fiber state machine, effects and their undo, the boot sequence and settle report, the main loop with its bounded operation queue, the clock, the session log, the built-in dev plugins, and what the oeh run command does.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="kernel.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Seams</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="kernel.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Seams &#183; plugins and profiles</span>
+  <h1>Kernel assembly</h1>
+  <p class="lede">The kernel is one Rust process built from plugins. A profile lists which plugins to run and how to configure them. The kernel turns each row into a fiber, starts every fiber whose dependencies exist, and then serves one loop until it is told to stop. This page explains how that assembly works and what <code>oeh run</code> does to start it.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-kernel/src/plugin.rs</code><code>crates/oeh-kernel/src/fiber.rs</code><code>crates/oeh-kernel/src/kernel.rs</code><code>crates/oeh-kernel/src/op.rs</code><code>crates/oeh-kernel/src/factories.rs</code><code>crates/oeh-kernel/src/profile.rs</code><code>crates/oeh-kernel/src/session_log.rs</code><code>crates/oeh-kernel/src/builtin/</code><code>crates/oeh-cli/src/main.rs</code><code>bundles/dev-mock.yaml</code></div>
+
+  <h2>The Plugin trait</h2>
+  <p>Everything the kernel runs is a plugin, from the world log to a single admission rule. A plugin implements the <code>Plugin</code> trait in <code>crates/oeh-kernel/src/plugin.rs</code>, which has two methods.</p>
+  <ul>
+    <li><code>manifest()</code> returns a <code>Manifest</code> (defined in <code>crates/oeh-proto/src/manifest.rs</code>). It is read when the fiber is created, before anything runs.</li>
+    <li><code>apply(ctx, config)</code> starts the plugin. It receives a <code>Ctx</code> handle and the row's configuration as JSON, and returns <code>Ok</code> or a <code>PluginError</code>.</li>
+  </ul>
+  <p>A manifest has a <code>name</code>, an <code>inject</code> list, a <code>provide</code> list, a list of stream specs and an optional config schema. The two lists carry the assembly. A service is a named, typed value in the kernel's <code>ServiceRegistry</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>inject</code></td><td>Services the plugin needs. The fiber cannot start until every one is in the registry.</td></tr>
+      <tr><td><code>provide</code></td><td>Services the plugin promises to register while <code>apply</code> runs. If one is missing afterwards, the fiber fails.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Inside <code>apply</code> a plugin uses <code>Ctx</code>. <code>ctx.get::&lt;T&gt;(name)</code> fetches an injected service. <code>ctx.provide(name, value)</code> registers one, and fails with <code>AlreadyProvided</code> if another fiber holds the name. <code>ctx.parse_config</code> decodes the row's config and names the plugin in the error. <code>ctx.spawn</code> and <code>ctx.spawn_interval</code> start tasks, and <code>ctx.on_dispose</code> registers a cleanup. <code>ctx.sibling_config</code> reads another row's config as it was when <code>apply</code> ran. The code documents it as a tool for consistency checks only, because it creates no dependency order.</p>
+
+  <h2>Registration and the factory table</h2>
+  <p>Plugins register at compile time with the <code>inventory</code> crate. Each plugin file ends with an <code>inventory::submit!</code> line that adds a <code>PluginFactory</code>: an <code>id</code> string and a <code>build</code> function that returns a boxed plugin. For example, <code>crates/oeh-kernel/src/builtin/clock.rs</code> submits the id <code>clock</code>.</p>
+  <p>The factory table is the set of all submitted factories. <code>find_factory(id)</code> searches it, and <code>factory_ids()</code> returns the ids sorted. A factory exists only if its crate is linked into the binary. <code>crates/oeh-cli/src/main.rs</code> therefore names <code>oeh_admission</code>, <code>oeh_brain</code>, <code>oeh_distill</code> and <code>oeh_predict</code> with <code>use ... as _</code>. <code>oeh plugins</code> prints every id in the table.</p>
+
+  <h2>Profile rows and fibers</h2>
+  <p>A profile row is an <code>EntryRow</code> in <code>crates/oeh-kernel/src/profile.rs</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>id</code></td><td>The factory id. It selects the plugin.</td></tr>
+      <tr><td><code>name</code></td><td>Optional. Used to tell apart two rows with the same <code>id</code>. <code>EntryRow::key()</code> returns the name if there is one, else the id, and that key is what status output and patches use.</td></tr>
+      <tr><td><code>config</code></td><td>JSON handed to <code>apply</code>. It defaults to null.</td></tr>
+      <tr><td><code>disabled</code></td><td>When true, the kernel skips the row at boot.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Bundles and patches build the row list; see <a href="#profiles">Profiles and patches</a> below for the layering. The kernel only sees the final list. For each row that is not disabled, <code>Kernel::boot</code> looks up the factory by <code>id</code>, builds the plugin and calls <code>FiberTree::add</code>. That creates a <code>Fiber</code> holding the row, the plugin and its manifest, in state <code>Pending</code>. The tree is a flat, ordered list. An <code>id</code> with no factory aborts the boot with <code>BootError::UnknownPlugin</code>.</p>
+  <p>The file <code>bundles/dev-mock.yaml</code> is a plain list of rows, and <code>profiles/dev-mock.yaml</code> selects it:</p>
+  <pre><code>- { id: clock }
+- { id: world-log, config: { dir: ./logs/dev-mock, segment_mb: 16 } }
+- { id: frame-store, config: { window_s: 2.0 } }
+- { id: state-registry }
+- { id: robot-fsm }
+- { id: mock-stream, config: { stream_id: lowstate, hz: 500.0, payload: lowstate } }</code></pre>
+  <p>These are the first six of its 24 rows. The row order does not decide the start order. A test in <code>crates/oeh-kernel/tests/fiber_tree.rs</code> adds plugins in reverse dependency order and checks that all of them become active.</p>
+
+  <h2>Fiber states</h2>
+  <p>A fiber is in one of five states. <code>FiberTree::settle</code> moves fibers between them until nothing changes.</p>
+  <figure>
+    <svg viewBox="0 0 920 290" role="img" aria-label="State machine of a fiber. A new fiber is Pending. When all its injected services exist it becomes Loading, then Active if apply succeeds or Failed if apply errors, panics or does not provide a declared service. An Active fiber returns to Pending when an injected service disappears. Dispose moves a fiber to Disposed.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.3" style="fill:var(--surface);stroke:var(--l-kernel)">
+        <rect x="60" y="110" width="120" height="44" rx="8"/>
+        <rect x="270" y="110" width="120" height="44" rx="8"/>
+        <rect x="480" y="110" width="120" height="44" rx="8"/>
+        <rect x="700" y="110" width="120" height="44" rx="8"/>
+        <rect x="270" y="230" width="120" height="44" rx="8"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="137">Pending</text><text x="330" y="137">Loading</text><text x="540" y="137">Active</text><text x="760" y="137">Disposed</text><text x="330" y="257">Failed</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M180 132H268"/>
+        <path d="M390 132H478"/>
+        <path d="M600 132H698"/>
+        <path d="M540 108C540 30 120 30 120 108"/>
+        <path d="M330 156V228"/>
+        <path d="M390 252H760V156"/>
+      </g>
+      <g font-size="11" fill="currentColor" text-anchor="middle">
+        <text x="224" y="122">injects present</text>
+        <text x="434" y="122">apply ok</text>
+        <text x="649" y="122">dispose</text>
+        <text x="330" y="40">an injected service disappears: effects undone</text>
+        <text x="575" y="244">dispose (also from Pending)</text>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="340" y="186">apply returns an error, panics,</text>
+        <text x="340" y="200">or a declared provide is missing</text>
+        <text x="38" y="122" text-anchor="middle">add</text>
+      </g>
+      <path d="M20 132H58" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)"/>
+    </svg>
+    <figcaption>Fiber states in <code>crates/oeh-kernel/src/fiber.rs</code>. Only <code>Pending</code> to <code>Loading</code> and the fall back from <code>Active</code> happen inside <code>settle</code>. <code>Failed</code> has no way out except dispose.</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <thead><tr><th>State</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>Pending</code></td><td>Created, or fallen back. Some injected service is missing. <code>SettleReport::pending</code> lists each pending fiber with the missing service names.</td></tr>
+      <tr><td><code>Loading</code></td><td>Only exists while <code>apply</code> runs inside <code>settle</code>. The state published to the world log never shows it.</td></tr>
+      <tr><td><code>Active</code></td><td><code>apply</code> succeeded and every declared <code>provide</code> is registered to this fiber.</td></tr>
+      <tr><td><code>Failed</code></td><td><code>apply</code> returned an error, panicked, or left a declared service unprovided. The fiber keeps the error text and any partial effects are undone. <code>settle</code> never retries it.</td></tr>
+      <tr><td><code>Disposed</code></td><td>Terminal. The fiber was removed by <code>dispose</code> or at shutdown.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Activation and loss</h3>
+  <p>Each pass of <code>settle</code> does two things in order. It first moves every <code>Active</code> fiber with a missing injected service back to <code>Pending</code>. It then activates every <code>Pending</code> fiber whose injected services are all present. It repeats until a pass changes nothing, so a chain of dependencies resolves in one call. A panic inside <code>apply</code> is caught and treated like an error, so it cannot escape <code>settle</code>.</p>
+  <p>When a provider is disposed, its services are revoked. Its dependents fall back to <code>Pending</code> with their effects undone, and their dependents fall back in turn. A test in <code>fiber_tree.rs</code> builds a two-level chain and checks the cascade. When a provider comes back, the dependents run <code>apply</code> again from the start.</p>
+
+  <h2>Effects and undo</h2>
+  <p>Anything a plugin does through <code>Ctx</code> is an effect that belongs to its fiber. <code>ctx.provide</code> registers a service and a matching revoke. <code>ctx.spawn</code> and <code>ctx.spawn_interval</code> register a task abort. <code>ctx.on_dispose</code> registers any closure. The fiber keeps these as a list of disposers.</p>
+  <ul>
+    <li>Disposers run in reverse order of registration.</li>
+    <li>They run when a fiber falls back to <code>Pending</code>, fails during <code>apply</code>, is disposed, or when the kernel shuts down.</li>
+    <li>A disposer registered after the fiber has already been torn down runs at once. The alive flag and the list share one lock, so no disposer is lost between the two.</li>
+    <li>Only the provider can revoke a service. A different fiber's revoke does nothing.</li>
+    <li><code>spawn_interval</code> waits one full period before its first tick, so work started at boot does not race the first operations.</li>
+  </ul>
+  <p>The state of a plugin is therefore whatever its disposers undo. A plugin that wants to be removable cleanly registers every external effect through <code>Ctx</code>.</p>
+
+  <h2>Boot and the settle report</h2>
+  <figure>
+    <svg viewBox="0 0 920 250" role="img" aria-label="Boot path. Profile rows are looked up in the factory table by id, each resulting plugin is added to the fiber tree as Pending, and settle activates fibers until nothing changes. The resulting SettleReport is checked by oeh run: any failed fiber stops the run, otherwise Kernel run starts the main loop.">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.3" style="fill:var(--surface);stroke:var(--l-kernel)">
+        <rect x="10" y="50" width="170" height="60" rx="8"/>
+        <rect x="250" y="50" width="170" height="60" rx="8"/>
+        <rect x="490" y="50" width="170" height="60" rx="8"/>
+        <rect x="730" y="50" width="170" height="60" rx="8"/>
+        <rect x="730" y="160" width="170" height="60" rx="8"/>
+        <rect x="490" y="160" width="170" height="60" rx="8"/>
+        <rect x="250" y="160" width="170" height="60" rx="8"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="95" y="76">Profile rows</text><text x="335" y="76">Factory table</text><text x="575" y="76">Fiber tree</text><text x="815" y="76">settle()</text>
+        <text x="815" y="186">SettleReport</text><text x="575" y="186">oeh run</text><text x="335" y="186">Kernel::run</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor">
+        <text x="95" y="96">list of EntryRow</text><text x="335" y="96">find_factory(id)</text><text x="575" y="96">add: state Pending</text><text x="815" y="96">activate to fixed point</text>
+        <text x="815" y="206">activated, failed, pending</text><text x="575" y="206">prints states, checks failed</text><text x="335" y="206">main loop</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah2)">
+        <path d="M180 80H248"/><path d="M420 80H488"/><path d="M660 80H728"/>
+        <path d="M815 112V158"/><path d="M728 190H662"/><path d="M488 190H422"/>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor">
+        <text x="214" y="70">row id</text><text x="454" y="70">plugin</text><text x="694" y="70">Pending</text>
+        <text x="695" y="182">report</text><text x="455" y="182">no failed</text>
+      </g>
+    </svg>
+    <figcaption>Boot path from rows to active fibers, as <code>Kernel::boot_with_config</code> and <code>oeh run</code> perform it.</figcaption>
+  </figure>
+  <p><code>Kernel::boot</code> takes the rows and a resolver. The default resolver is <code>find_factory</code>. <code>boot_with</code> takes a custom resolver, which the tests use. <code>boot_with_config</code> also takes a <code>KernelConfig</code>. Boot does these steps:</p>
+  <ol class="steps">
+    <li><div><strong>Registry and queue.</strong> It creates the service registry and the bounded operation channel.</div></li>
+    <li><div><strong>The <code>kernel</code> service.</strong> Before any row loads, it registers a service named <code>kernel</code>: a <code>KernelHandle</code> that sends operations to the main loop. A plugin can inject it from its first <code>apply</code>. Its provider id is a reserved sentinel, <code>FiberId(u32::MAX)</code>, which no real fiber can have.</div></li>
+    <li><div><strong>Rows to fibers.</strong> It skips disabled rows, resolves each other row to a plugin and adds it as <code>Pending</code>.</div></li>
+    <li><div><strong>Settle.</strong> It calls <code>settle()</code> once and logs each failure at error level and each pending fiber, with its missing services, at warn level.</div></li>
+  </ol>
+  <p>The result is a <code>SettleReport</code>, available from <code>Kernel::report()</code>. It has four lists: <code>activated</code>, <code>deactivated</code>, <code>failed</code> (key and error text) and <code>pending</code> (key and missing service names). Boot does not refuse to return when fibers failed. The caller decides. A pending fiber is normal: a provider may arrive later, for example from a plugin in another process.</p>
+
+  <h2>The main loop and operation queue</h2>
+  <p><code>Kernel::run</code> consumes the kernel and loops until it receives <code>Op::Shutdown</code>. It publishes the current fiber states once on entry. Each iteration waits on two things: the next operation, and a timer for backpressure reports.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Op</th><th>What the loop does</th></tr></thead>
+    <tbody>
+      <tr><td><code>Emit(draft)</code></td><td>Appends the event to the world log.</td></tr>
+      <tr><td><code>IngestFrame</code></td><td>Writes a frame to the frame store under a stream id.</td></tr>
+      <tr><td><code>AddFiber</code></td><td>Adds a plugin as a fiber, settles, publishes states and replies with a <code>FiberAdded</code> (id, state, error). This is how a plugin from another process becomes a fiber.</td></tr>
+      <tr><td><code>DisposeFiber</code></td><td>Disposes the fiber, settles, publishes states, prunes old disposed rows, then replies if a reply channel was given.</td></tr>
+      <tr><td><code>Shutdown</code></td><td>Leaves the loop.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The loop looks up the world log and frame store for every operation. A service that arrives after boot takes effect at once. If the service is still absent, the loop logs a warning and drops that operation.</p>
+  <h3>Bounded queue, Busy and Gone</h3>
+  <p>The queue holds <code>KernelConfig::op_queue</code> operations, <code>4096</code> by default. <code>KernelHandle::send</code> never blocks. It uses <code>try_send</code> and returns one of two errors.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Error</th><th>Meaning</th><th>Caller should</th></tr></thead>
+    <tbody>
+      <tr><td><code>Busy</code></td><td>The queue is full right now.</td><td>Retry shortly. The code documents 3 tries 10 ms apart in <code>oeh-rpc</code>.</td></tr>
+      <tr><td><code>Gone</code></td><td>The channel is closed, so the kernel has stopped.</td><td>Give up. Retrying cannot help.</td></tr>
+    </tbody>
+  </table></div>
+  <p>An operation that was not accepted did not happen, and callers must treat it as a failure. Each <code>Busy</code> adds one to a shared counter. Every <code>backpressure_report_ms</code> (1000 by default) the loop takes the counter to zero and, if it was above zero, appends one <code>health/op_backpressure</code> event with payload <code>{"dropped": n}</code>, source <code>kernel</code> and salience 200. The count is rejected sends, not lost operations, because a retry that succeeds still counted once. If no world log exists yet, the count is kept for the next period. A last report is made at shutdown. The test <code>a_full_op_queue_reports_busy_and_logs_backpressure</code> in <code>kernel_ops.rs</code> checks this.</p>
+  <h3>Plugin state events</h3>
+  <p>After each change the kernel appends a <code>plugin/state</code> event for every fiber whose state differs from the last one it announced. The payload has <code>fiber_id</code>, <code>plugin</code>, <code>state</code> and <code>error</code>, with source <code>kernel</code> and salience 60. A consumer should key on <code>fiber_id</code>, because two fibers can share a <code>plugin</code> name. The tree keeps at most 32 disposed rows (<code>FiberTree::MAX_DISPOSED_ROWS</code>), pruned after the state is announced.</p>
+
+  <h2>The direct path for frames and events</h2>
+  <p>Operations are for the low-rate control path. The code comment on <code>KernelHandle</code> in <code>op.rs</code> states that frames and events do not go through the queue in production. A remote client's <code>event/emit</code> appends to the world log directly. The shared-memory frame ingress and the built-in <code>mock-stream</code> plugin write to the frame store directly. The queue bound exists so that a future high-rate source routed through <code>Op::IngestFrame</code> cannot grow memory without limit. For that case <code>Busy</code>, which drops the newest frame, is the intended behaviour.</p>
+  <p>The data plane itself (frame store, world log, state registry, observations and wake policy) is covered in <a href="world-log.html">world log and observations</a>.</p>
+
+  <h2>The clock</h2>
+  <p>The <code>Clock</code> trait in <code>crates/oeh-kernel/src/clock.rs</code> has one method, <code>now_ns()</code>: nanoseconds of monotonic time since the kernel started. The <code>clock</code> plugin provides a <code>MonotonicClock</code>, wrapped in a <code>ClockService</code> because a trait object cannot be downcast from the registry. <code>ManualClock</code>, which a test advances by hand, is the other implementation. The world log, frame store, state registry and <code>brains</code> plugins all inject <code>clock</code>, so they share one time source.</p>
+
+  <h2>The session log</h2>
+  <p>A session log is not a plugin. It belongs to the <code>brains</code> service: <code>Brains::attach</code> opens a <code>SessionLog</code> for each attached brain. It records what that brain saw and did, through <code>SessionEntry</code> records such as <code>Attached</code>, <code>TurnStart</code>, <code>Observation</code>, <code>Proposal</code>, <code>Outcome</code>, <code>Say</code>, <code>ToolCall</code> and <code>ToolResult</code>. Each brain gets the file <code>{brain_id}.session.jsonl</code>.</p>
+  <ul>
+    <li><strong>Location.</strong> With a persistent world log, files go under the world-log run directory in <code>sessions/</code>. Without one, they go under the <code>session_dir</code> config of the <code>brains</code> row (default <code>./logs/sessions</code>) in a <code>run-&lt;ms&gt;</code> folder.</li>
+    <li><strong>Writes do not block.</strong> <code>record</code> serializes the entry and does a <code>try_send</code> into a queue of 1024 lines. A writer thread owns the file. It flushes every 16 lines or after 50 ms idle.</li>
+    <li><strong>Overload.</strong> A full queue drops the new line and counts it. Kept lines stay in order, but the file can have gaps, so readers must match a tool call to its result by <code>call_id</code>.</li>
+    <li><strong>Shutdown.</strong> The kernel flushes session logs, with a total budget of one second, before it disposes the fibers.</li>
+  </ul>
+
+  <h2>Built-in plugins for dev profiles</h2>
+  <p>The folder <code>crates/oeh-kernel/src/builtin/</code> holds the plugins that need no robot. They wrap the kernel's own data-plane types so a profile can assemble a working kernel on a laptop.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Id</th><th>Injects</th><th>Provides</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>clock</code></td><td></td><td><code>clock</code></td><td>Monotonic time source.</td></tr>
+      <tr><td><code>world-log</code></td><td><code>clock</code></td><td><code>world-log</code></td><td>The event log. With <code>dir</code> set, it writes JSON Lines segments into a new <code>run-&lt;ms&gt;</code> folder per boot. Defaults: <code>segment_mb</code> 64, <code>retain</code> 4096.</td></tr>
+      <tr><td><code>frame-store</code></td><td><code>clock</code></td><td><code>frame-store</code></td><td>Frame rings. Config <code>window_s</code>, default 2.0.</td></tr>
+      <tr><td><code>state-registry</code></td><td><code>clock</code></td><td><code>state</code></td><td>The state registry.</td></tr>
+      <tr><td><code>robot-fsm</code></td><td><code>world-log</code>, <code>state</code></td><td><code>fsm</code></td><td>The robot state machine.</td></tr>
+      <tr><td><code>mock-stream</code></td><td><code>frame-store</code></td><td></td><td>Pushes synthetic frames at <code>hz</code>, either a counter or a typed <code>lowstate</code> payload. It rejects an <code>hz</code> that is not finite or is below 1/3600.</td></tr>
+      <tr><td><code>frame-counter</code></td><td><code>frame-store</code>, <code>world-log</code></td><td></td><td>Counts frames of one stream and appends <code>health/frame_count</code> every <code>period_ms</code> (default 1000).</td></tr>
+      <tr><td><code>brains</code></td><td><code>clock</code>, <code>world-log</code>, <code>state</code></td><td><code>brains</code></td><td>The brain host. <code>turn_timeout_ms</code> defaults to 30000, and 0 turns the timeout off.</td></tr>
+      <tr><td><code>mock-brain</code></td><td><code>brains</code>, <code>world-log</code></td><td></td><td>A brain with no model. It records each turn as an event and ends the turn. With <code>propose_on_wake</code> it also submits one fixed proposal.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The <code>dev-mock</code> bundle adds plugins from other crates to these: three distillers, <code>admission</code>, <code>approval-auto</code>, <code>mock-executor</code> and eight rules. Its <code>mock-brain</code> row names the wake policy file <code>wake/fast.yaml</code>, a path relative to the process working directory. With <code>mock-stream</code> sending synthetic frames and no real client, the dev profile exercises the whole path from frame to admitted proposal without hardware.</p>
+
+  <h2>What <code>oeh run</code> does</h2>
+  <p>The <code>oeh</code> binary is <code>crates/oeh-cli/src/main.rs</code>. Its subcommands are <code>run</code>, <code>plugins</code>, <code>log replay</code> and <code>rpc call|tail</code>. Logging goes to stderr, at info level by default. <code>run</code> takes these flags.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td><code>--profile PATH</code></td><td>Required. The profile file.</td></tr>
+      <tr><td><code>--bundles-dir PATH</code></td><td>Where bundles are read from. Default <code>bundles</code>.</td></tr>
+      <tr><td><code>--patch PATH</code></td><td>An extra patch file. May repeat.</td></tr>
+      <tr><td><code>--for SECONDS</code></td><td>Run for a finite time, then shut down. Must be a finite number from 0 to 1e7. Without it, the kernel runs until Ctrl-C.</td></tr>
+      <tr><td><code>--rpc-stdio</code></td><td>Forces the <code>rpc-server</code> row to use stdio and turns off its socket and WebSocket. It is an error if the profile has no such row.</td></tr>
+    </tbody>
+  </table></div>
+  <ol class="steps">
+    <li><div><strong>Profile path.</strong> If <code>OEH_PROFILE</code> is not set, it sets it to the absolute profile path, so relative paths in plugins resolve the same way however the process was started.</div></li>
+    <li><div><strong>Rows.</strong> <code>load_profile</code> stacks the bundles, then the profile's patch, then <code>$OEH_HOME/patch.yaml</code> if present, then each <code>--patch</code> file. Then <code>--rpc-stdio</code>, if given, rewrites its row.</div></li>
+    <li><div><strong>Boot.</strong> <code>Kernel::boot(rows)</code> runs as described above. The command prints one line per fiber with its key and state. It prints <code>FAILED</code> and <code>PENDING</code> lines to stderr. With stdio RPC active, the table goes to stderr too, because stdout carries the protocol.</div></li>
+    <li><div><strong>Fail closed.</strong> If any fiber failed, the command still runs the kernel loop, but only to send it a shutdown, so active plugins undo their effects. Then it exits with an error. Pending fibers do not stop it.</div></li>
+    <li><div><strong>Run.</strong> Otherwise it spawns <code>Kernel::run</code>, then waits for <code>--for</code> seconds or Ctrl-C.</div></li>
+    <li><div><strong>Stop.</strong> It sends <code>Op::Shutdown</code>, retrying up to 50 times at 10 ms intervals while the queue is full. The loop then flushes the world log, drains the brains routing for up to 2 seconds, flushes session logs, disposes all fibers in reverse order and flushes the world log again. The command prints <code>kernel stopped</code>.</div></li>
+  </ol>
+  <p>A typical start of the mock profile uses the profile path directly, for example <code>oeh run --profile profiles/dev-mock.yaml --for 5</code>. The <a href="protocol.html">boundary protocol</a> is how other processes reach a running kernel.</p>
+
+  <h2 id="profiles">Profiles and patches</h2>
+  <p>A profile is a small YAML file, a <code>ProfileFile</code> in <code>crates/oeh-kernel/src/profile.rs</code>, with two keys. <code>bundles</code> names bundle files, each a plain list of rows. <code>patch</code> is a list of edits applied to the combined list. The kernel never reads a profile directly: it is handed the final row list.</p>
+  <ol class="steps">
+    <li><div><strong>Bundles, in order.</strong> The rows of each named bundle are appended to one list. Bundles are looked up in the directory given by <code>--bundles-dir</code>, <code>bundles</code> by default.</div></li>
+    <li><div><strong>The profile's own patch.</strong> Each edit is a <code>PatchOp</code>. <code>insert</code> adds rows. The other form names a row by <code>id</code> and replaces its <code>config</code>, its <code>disabled</code> flag, or both.</div></li>
+    <li><div><strong>The home patch.</strong> <code>patch.yaml</code> in the directory named by the <code>OEH_HOME</code> environment variable is applied next, if the variable is set and the file exists.</div></li>
+    <li><div><strong>Extra patch files.</strong> Files passed with <code>--patch</code> are applied last, in the order given.</div></li>
+  </ol>
+  <p>A replacing edit finds its row by key first, the row's <code>name</code> if it has one and its <code>id</code> otherwise, and falls back to matching on <code>id</code>. An edit that matches no row is an error. So is one that matches more than one row: the message asks for a unique <code>name</code> on the row.</p>
+  <p>Eight bundles and ten profiles ship in <code>bundles/</code> and <code>profiles/</code>. The <code>dev-*</code> profiles run without a robot. <code>dev-mock</code> keeps everything in one process, with the mock stream, brain and executor described above. <code>dev-mock-rpc</code> opens the boundary socket so that the brain, plugins and the approver run in other processes. <code>dev-adapter</code> moves the robot side out as well, to an adapter process that registers its streams and capabilities. <code>dev-native</code> replaces the mock brain with two scripted native brains and adds the predictor. The <code>g1-*</code> profiles target one humanoid platform with mock, simulated and real back ends; the real one sets <code>rule-run-mode</code> to <code>confirm</code>, so every motion proposal needs a person's approval.</p>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="o" href="world-log.html"><b>World log and observations</b><span>The data plane the kernel hosts.</span></a>
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>The plugins that judge a proposal.</span></a>
+    <a class="s" href="protocol.html"><b>Boundary protocol and SDK</b><span>How other processes attach.</span></a>
+    <a class="s" href="brains.html"><b>Brain contract and native loop</b><span>The algorithms the kernel hosts above it.</span></a>
+    <a class="s" href="adapters.html"><b>Adapters and capabilities</b><span>The bodies attached below it.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

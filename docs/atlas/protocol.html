@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boundary protocol and SDK</title>
+<meta name="claude:search" content="How a process outside the OEH kernel talks to it: JSON-RPC 2.0 one message per line, the Unix socket, WebSocket and stdio transports, the socket mode and peer-uid check, the full method table by role (plugin, brain, approver, observer), remote plugins and their heartbeats, the shared-memory frame channel, error codes and limits, and the Python oeh-sdk with one example per role.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="protocol.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Seams</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="protocol.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Seams &#183; the wire</span>
+  <h1>Boundary protocol and SDK</h1>
+  <p class="lede">Every process outside the kernel (a robot adapter, a brain, an approval console, a script) reaches it through one line-oriented JSON-RPC 2.0 protocol. The kernel keeps all authority. A client can ask, propose, register and answer, and it cannot reach the body except through a proposal the kernel has admitted. The Python package <code>oeh-sdk</code> implements the client side.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-proto/src/rpc.rs</code><code>crates/oeh-rpc/src/</code><code>crates/oeh-rpc/tests/</code><code>python/oeh-sdk/</code></div>
+
+  <h2>The wire</h2>
+  <p>A message is one JSON object on one line, terminated by <code>\n</code>. The envelope is JSON-RPC 2.0 with three shapes, told apart by their fields.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Shape</th><th>Fields</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Request</td><td><code>id</code>, <code>method</code>, <code>params</code></td><td>Expects a response with the same <code>id</code>.</td></tr>
+      <tr><td>Response</td><td><code>id</code>, and one of <code>result</code> or <code>error</code></td><td>Answers a request. <code>error</code> is <code>{code, message, data?}</code>.</td></tr>
+      <tr><td>Notification</td><td><code>method</code>, <code>params</code></td><td>No <code>id</code>, no answer.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The codec lives in <code>crates/oeh-rpc/src/codec.rs</code>. <code>decode</code> rejects a line that is empty, is not JSON, lacks <code>"jsonrpc": "2.0"</code>, carries an <code>id</code> that is not an unsigned integer or a string, or fits none of the three shapes. A line that fails to decode gets an error response with <code>id</code> 0 and the connection stays open. A trailing <code>\r</code> is stripped.</p>
+  <p>A line may hold at most <code>MAX_LINE</code> bytes, 16 MiB, excluding the newline. Exactly 16 MiB is legal. A longer line is a transport error, not a protocol error, and the kernel closes the connection. The reader checks for the newline before it checks the length, so a legal line is never rejected because the next line has already started to arrive.</p>
+  <p>The method names and every <code>params</code> and <code>result</code> type are defined once, in <code>crates/oeh-proto/src/rpc.rs</code>. The Python SDK transcribes that table into <code>oeh_sdk/protocol.py</code>, and both sides are tested against the same JSON files in <code>crates/oeh-proto/fixtures/rpc/</code>.</p>
+
+  <h2>Three transports</h2>
+  <p>All three carry the same lines and attach to the same router. The kernel side is the <code>rpc-server</code> plugin (<code>crates/oeh-rpc/src/plugin.rs</code>), configured by its profile row.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Transport</th><th>Default</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>Unix socket</td><td>On, at <code>./run/oeh.sock</code></td><td>Mode <code>0600</code> and a peer-uid check. <code>OEH_RPC_UDS</code> moves the path when the profile does not set <code>uds: null</code>.</td></tr>
+      <tr><td>WebSocket</td><td>Off</td><td>One JSON-RPC message per text frame, at most 16 MiB. Binary and ping frames are skipped.</td></tr>
+      <tr><td>stdio</td><td>Off</td><td>One connection on the kernel's stdin and stdout.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The base bundle (<code>bundles/base.yaml</code>) carries the row <code>{ id: rpc-server, config: { uds: ./run/oeh.sock, ws: null } }</code>. A profile with no <code>rpc-server</code> row opens no listener at all.</p>
+
+  <h3>Socket file mode and peer check</h3>
+  <p>The Unix socket gets two gates, because they stop different callers.</p>
+  <ol class="steps">
+    <li><div><strong>File mode.</strong> The listener sets the socket's mode right after binding it. The default is <code>0600</code> (<code>uds_mode</code>). The operating system then refuses a <code>connect</code> from any other user.</div></li>
+    <li><div><strong>Peer uid.</strong> After <code>accept</code>, the kernel reads the peer's effective uid from the socket credentials and compares it with <code>peer_uids</code>. The default list holds only the kernel's own effective uid. An empty list admits nobody. A peer that fails never becomes a connection: no <code>Conn</code>, no registry entry. The kernel writes a <code>safety/auth_refused</code> event with the uid and reason, throttled to one event per second per listener, and the peer sees end-of-file.</div></li>
+  </ol>
+  <p>The mode cannot stop another process of the same user, and the uid list can. The refusal event is the record of who tried. <code>crates/oeh-rpc/tests/auth.rs</code> covers the mode, a refused uid, and the default list.</p>
+  <p>The WebSocket listener has no peer credentials to check. It opens only when <code>ws</code> and <code>ws_allow_unauthenticated: true</code> are both set. With <code>ws</code> alone the <code>rpc-server</code> plugin fails to apply, so the profile does not start. The same applies when a listener cannot bind, for example when the port is taken.</p>
+  <p>The kernel allows 256 live connections by default (<code>max_connections</code>, never below 1). An extra connection receives a <code>shutdown</code> notification with the reason <code>too many connections</code> and is closed, and the kernel logs <code>health/rpc_connection_refused</code>.</p>
+
+  <h3>What stdio is for</h3>
+  <p>stdio serves a parent process that starts the kernel as a child and talks to it over pipes. <code>oeh run --profile P --rpc-stdio</code> rewrites the <code>rpc-server</code> row to <code>{stdio: true, uds: null, ws: null}</code>, so a second kernel on the same machine does not fight for the socket. The profile must contain an <code>rpc-server</code> row or the command fails. Because stdout is now the protocol, the kernel prints its plugin table and its stop message to stderr. The SDK's <code>Client.from_streams</code> wraps such a pipe pair.</p>
+
+  <h2>A symmetric connection</h2>
+  <p>Either side can send requests. A client calls the kernel, and the kernel calls the client back on the same connection. Two kernel requests exist, <code>capability/execute</code> and <code>approval/request</code>. The kernel numbers its own request ids as strings (<code>k0</code>, <code>k1</code>, and so on), so they cannot collide with a client's integer ids. The kernel also pushes notifications: <code>brain/turn</code>, <code>brain/steer</code>, <code>brain/interrupt</code>, <code>plugin/state</code>, <code>event</code>, <code>approval/detached</code>, <code>capability/cancel</code> and <code>shutdown</code>.</p>
+  <p>Mechanics worth knowing, all from <code>crates/oeh-rpc/src/conn.rs</code>:</p>
+  <ul>
+    <li><strong>Concurrent requests.</strong> Each incoming request runs in its own task, so a slow <code>turn/propose</code> does not block a heartbeat on the same connection. A handler that panics answers <code>INTERNAL</code>.</li>
+    <li><strong>Ordered notifications.</strong> Client notifications are handled on the read loop in arrival order.</li>
+    <li><strong>Bounded queue.</strong> Each connection has an outbound queue of 4,096 lines. When it is full the kernel closes the connection and logs <code>health/rpc_backpressure</code>. A write that takes longer than 5 seconds also ends the connection.</li>
+    <li><strong>Reverse requests fail fast.</strong> A kernel request to a closed or draining connection fails at once with <code>REFUSED</code>. Without an explicit timeout it waits at most 60 seconds, then fails with <code>TIMEOUT</code>.</li>
+    <li><strong>Names come from the kernel.</strong> A connection is named <code>conn-&lt;id&gt;</code> until it registers a plugin or attaches a brain, then it takes that name. The name appears in the world log and in the <code>source</code> of events the connection emits, as <code>rpc:&lt;name&gt;</code>. A caller cannot choose its own source.</li>
+  </ul>
+
+  <h2>Methods by role</h2>
+  <p>The table lists every name in <code>method::ALL</code>. "Client to kernel" is a call the client makes. "Kernel to client" is a call the kernel makes, on the connection that owns the thing involved.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Method</th><th>Direction</th><th>Kind</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td colspan="4"><strong>Plugin or adapter</strong></td></tr>
+      <tr><td><code>plugin/register</code></td><td>client to kernel</td><td>request</td><td>Send a manifest and capability declarations. The kernel adds a fiber and replies with <code>fiber_id</code>, <code>state</code>, stream channels and the heartbeat period.</td></tr>
+      <tr><td><code>plugin/heartbeat</code></td><td>client to kernel</td><td>request</td><td>Renew the fiber's deadline. Only the registering connection can renew a fiber.</td></tr>
+      <tr><td><code>plugin/unregister</code></td><td>client to kernel</td><td>request</td><td>Dispose the fiber. The reply comes after the kernel has finished.</td></tr>
+      <tr><td><code>plugin/state</code></td><td>kernel to client</td><td>notification</td><td>A fiber changed state. Sent to every connection, not only the owner.</td></tr>
+      <tr><td><code>capability/execute</code></td><td>kernel to client</td><td>request</td><td>Run an admitted proposal. The client answers <code>{accepted}</code>, then reports the outcome separately.</td></tr>
+      <tr><td><code>capability/heartbeat</code></td><td>client to kernel</td><td>notification</td><td>Hold the lease of a running execution (<code>exec_id</code>).</td></tr>
+      <tr><td><code>capability/result</code></td><td>client to kernel</td><td>notification</td><td>Final <code>{exec_id, ok, result, error}</code>. A second result for the same id is dropped.</td></tr>
+      <tr><td><code>capability/cancel</code></td><td>kernel to client</td><td>notification</td><td>Stop the execution: cancelled, or the lease expired.</td></tr>
+      <tr><td><code>event/emit</code></td><td>client to kernel</td><td>request</td><td>Append an event to the world log and get its <code>seq</code>. Any connection may call it.</td></tr>
+      <tr><td colspan="4"><strong>Brain</strong></td></tr>
+      <tr><td><code>brain/attach</code></td><td>client to kernel</td><td>request</td><td>Become the provider of a <code>brain_id</code> with a wake policy. The connection owns the brain until it detaches or drops. Reply: the log cursor.</td></tr>
+      <tr><td><code>brain/detach</code></td><td>client to kernel</td><td>request</td><td>Give the brain back. Only the owning connection can.</td></tr>
+      <tr><td><code>brain/turn</code></td><td>kernel to client</td><td>notification</td><td>A turn starts: <code>brain_id</code>, <code>turn</code>, <code>trace_id</code>, <code>observation</code>.</td></tr>
+      <tr><td><code>brain/steer</code></td><td>kernel to client</td><td>notification</td><td>New observation for the turn already running.</td></tr>
+      <tr><td><code>brain/interrupt</code></td><td>kernel to client</td><td>notification</td><td>The running turn was cut short.</td></tr>
+      <tr><td><code>turn/propose</code></td><td>client to kernel</td><td>request</td><td>Propose a capability call inside a turn. The reply waits for the whole admission chain and carries <code>proposal_id</code> and <code>outcome</code>.</td></tr>
+      <tr><td><code>turn/say</code></td><td>client to kernel</td><td>request</td><td>A proposal for the built-in <code>say</code> capability.</td></tr>
+      <tr><td><code>turn/ask_human</code></td><td>client to kernel</td><td>request</td><td>A proposal for the built-in <code>ask_human</code> capability.</td></tr>
+      <tr><td><code>turn/done</code></td><td>client to kernel</td><td>request</td><td>End the turn. A second call for the same turn is <code>NOT_ATTACHED</code>.</td></tr>
+      <tr><td colspan="4"><strong>Approver</strong></td></tr>
+      <tr><td><code>approval/attach</code></td><td>client to kernel</td><td>request</td><td>Become the approval service. Preemptive: a later attach replaces the earlier one.</td></tr>
+      <tr><td><code>approval/detach</code></td><td>client to kernel</td><td>request</td><td>Give the role back. Afterwards every <code>Ask</code> becomes a <code>Deny</code>.</td></tr>
+      <tr><td><code>approval/request</code></td><td>kernel to client</td><td>request</td><td>Ask for a decision on a proposal. The answer is <code>{decision: "allow" or "deny", by, reason}</code>.</td></tr>
+      <tr><td><code>approval/detached</code></td><td>kernel to client</td><td>notification</td><td>Another connection took over. The only reason today is <code>replaced</code>.</td></tr>
+      <tr><td colspan="4"><strong>Observer and operator</strong> (any connection)</td></tr>
+      <tr><td><code>robot/capabilities</code></td><td>client to kernel</td><td>request</td><td>Snapshot of the capability surface, with each entry's <code>provider</code> and <code>overridable</code> flag.</td></tr>
+      <tr><td><code>robot/state</code></td><td>client to kernel</td><td>request</td><td>FSM state (for example <code>"STANDING"</code>), the distilled state snapshot, kernel time.</td></tr>
+      <tr><td><code>robot/health</code></td><td>client to kernel</td><td>request</td><td>Fibers, streams with frame counts and age, log sink errors, dropped brain events, connection count.</td></tr>
+      <tr><td><code>stream/list</code></td><td>client to kernel</td><td>request</td><td>Declared streams. Declarations only, no frames.</td></tr>
+      <tr><td><code>stream/subscribe</code></td><td>client to kernel</td><td>request</td><td>Name the shared-memory channel for a stream. See the frame channel below.</td></tr>
+      <tr><td><code>log/tail</code></td><td>client to kernel</td><td>request</td><td>Subscribe to world-log events, optionally filtered by up to 16 kind prefixes. Events then arrive as <code>event</code> notifications.</td></tr>
+      <tr><td><code>event</code></td><td>kernel to client</td><td>notification</td><td>One world event, sent only to a connection that called <code>log/tail</code>.</td></tr>
+      <tr><td><code>log/replay</code></td><td>client to kernel</td><td>request</td><td>Read a page of past events from the on-disk log.</td></tr>
+      <tr><td><code>log/flush</code></td><td>client to kernel</td><td>request</td><td>Write buffered log entries to disk.</td></tr>
+      <tr><td><code>brain/cursor</code></td><td>client to kernel</td><td>request</td><td>A brain's log cursor and status (<code>idle</code>, <code>running</code>, <code>maintenance</code>).</td></tr>
+      <tr><td><code>brain/wake_policy/update</code></td><td>client to kernel</td><td>request</td><td>Replace a brain's wake policy. Events already routed keep the old one.</td></tr>
+      <tr><td><code>brain/inject</code></td><td>client to kernel</td><td>request</td><td>Put a line of text (at most 4,096 bytes) into a brain's context. Reply: the event's <code>seq</code>.</td></tr>
+      <tr><td><code>turn/steer</code></td><td>client to kernel</td><td>request</td><td>Directed steer at a brain. It arrives as <code>brain/steer</code> if the brain is running, or wakes an idle brain with a <code>brain/turn</code>.</td></tr>
+      <tr><td><code>turn/interrupt</code></td><td>client to kernel</td><td>request</td><td>Interrupt a brain's running turn.</td></tr>
+      <tr><td><code>shutdown</code></td><td>kernel to client</td><td>notification</td><td>The kernel is stopping, or refused this connection. Carries a <code>reason</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Ownership is enforced per connection. <code>brain/detach</code>, <code>approval/detach</code>, <code>plugin/heartbeat</code> and <code>plugin/unregister</code> act only on what the calling connection holds, and answer <code>NOT_ATTACHED</code> otherwise. <code>turn/propose</code>, <code>turn/say</code>, <code>turn/ask_human</code> and <code>turn/done</code> need a turn handle that only the brain's own connection has. The steer, interrupt, inject and wake-policy calls are open to any connection, because a console that attaches no brain still needs them.</p>
+  <p><code>event/emit</code> refuses kinds the kernel writes itself: everything under <code>act/</code> and <code>capability/</code>, and <code>safety/fsm</code>, <code>safety/tamper_attempt</code>, <code>safety/adapter_lost</code> and <code>safety/auth_refused</code>. The refusal is <code>REFUSED</code>. Without this check a client could forge the records that rules and audits trust.</p>
+
+  <h2>Remote plugins</h2>
+  <p>A process that calls <code>plugin/register</code> becomes a fiber in the same flat list as the plugins compiled into the kernel (<code>crates/oeh-rpc/src/handlers/plugin.rs</code>, <code>remote.rs</code>). The kernel treats its manifest like any other: <code>inject</code> decides when it can activate, <code>provide</code> decides who may activate after it. It is the only method on the boundary that changes the kernel's plugin tree.</p>
+  <figure>
+    <svg viewBox="0 0 880 440" role="img" aria-label="Sequence between a plugin process on the left and the kernel on the right. The plugin registers and receives a fiber id. It then sends plugin/heartbeat requests. The kernel sends capability/execute, the plugin accepts, sends capability/heartbeat and capability/result notifications. The kernel may send capability/cancel.">
+      <defs>
+        <marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="70" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-surfaces) 12%, var(--surface));stroke:var(--l-surfaces)"/>
+        <rect x="640" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-control) 12%, var(--surface));stroke:var(--l-control)"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="155" y="37">Plugin process</text><text x="725" y="37">Kernel (rpc-server)</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 5" stroke-opacity="0.5">
+        <line x1="155" y1="50" x2="155" y2="425"/><line x1="725" y1="50" x2="725" y2="425"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="2 6" stroke-opacity="0.3">
+        <line x1="20" y1="148" x2="860" y2="148"/><line x1="20" y1="226" x2="860" y2="226"/><line x1="20" y1="380" x2="860" y2="380"/>
+      </g>
+      <g font-size="11" font-weight="600" letter-spacing="1.2" fill="currentColor" opacity="0.7">
+        <text x="20" y="76">REGISTER</text><text x="20" y="164">KEEP ALIVE</text><text x="20" y="242">EXECUTE</text><text x="20" y="396">CANCEL</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#pa)">
+        <path d="M160 96H718"/>
+        <path d="M720 126H162" stroke-dasharray="5 4"/>
+        <path d="M160 184H718"/>
+        <path d="M720 210H162" stroke-dasharray="5 4"/>
+        <path d="M720 262H162"/>
+        <path d="M160 292H718" stroke-dasharray="5 4"/>
+        <path d="M160 322H718"/>
+        <path d="M160 352H718"/>
+        <path d="M720 406H162"/>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="440" y="88" class="mono">plugin/register</text>
+        <text x="440" y="118">fiber_id, state, stream channels, heartbeat_ms</text>
+        <text x="440" y="176" class="mono">plugin/heartbeat</text>
+        <text x="440" y="202">empty result. The SDK sends one every heartbeat_ms / 2</text>
+        <text x="440" y="254" class="mono">capability/execute</text>
+        <text x="440" y="284">{accepted: true}</text>
+        <text x="440" y="314" class="mono">capability/heartbeat</text>
+        <text x="440" y="344" class="mono">capability/result</text>
+        <text x="440" y="398" class="mono">capability/cancel</text>
+      </g>
+      <g font-size="11" fill="currentColor" opacity="0.8">
+        <text x="440" y="75" text-anchor="middle">manifest, capabilities, heartbeat_ms</text>
+        <text x="440" y="241" text-anchor="middle">exec_id, params, proposal, lease_ttl_s</text>
+        <text x="440" y="331" text-anchor="middle">notification, while the handler runs</text>
+        <text x="440" y="361" text-anchor="middle">notification: exec_id, ok, result, error</text>
+        <text x="440" y="418" text-anchor="middle">notification, only on cancel or lease expiry</text>
+      </g>
+    </svg>
+    <figcaption>One remote plugin over its connection. Solid arrows are requests or notifications, dashed arrows are replies. The plugin keeps the fiber alive with <code>plugin/heartbeat</code>; each execution has its own lease, held by <code>capability/heartbeat</code>.</figcaption>
+  </figure>
+
+  <h3>Registration</h3>
+  <p>The kernel checks the call before it creates anything, and answers <code>INVALID_PARAMS</code> for a bad request and <code>REFUSED</code> for a state that may change. The checks:</p>
+  <ul>
+    <li>The serialized params stay under 256 KiB, and the manifest name is not empty.</li>
+    <li>Each of streams, capabilities, <code>inject</code> and <code>provide</code> has at most 64 entries. Each stream's <code>nominal_hz</code> is finite and in (0, 20,000].</li>
+    <li><code>class</code> and <code>risk_level</code> use the lowercase wire names (<code>motion</code>, <code>speech</code>, <code>query</code>, <code>control</code>; <code>none</code>, <code>low</code>, <code>medium</code>, <code>high</code>). A misspelling fails the call and does not produce a failed fiber.</li>
+    <li><code>provide</code> may not name a kernel service: <code>kernel</code>, <code>clock</code>, <code>world-log</code>, <code>frame-store</code>, <code>state</code>, <code>brains</code>, <code>admission</code>, <code>predictor</code>, <code>approval</code>, <code>rpc-server</code>.</li>
+    <li>A connection holds at most 16 live plugins and cannot register the same name twice.</li>
+    <li>The whole registration has a budget of 5,000 ms (<code>register_timeout_ms</code>). Past it the call fails with <code>REFUSED</code>, and the kernel disposes any fiber it had already added, so a retry finds a clean tree (<code>crates/oeh-rpc/tests/register_budget.rs</code>).</li>
+  </ul>
+  <p>The client cannot claim authority over its own capabilities. The kernel fills in <code>provider</code> from the manifest name and sets <code>overridable</code> to false, whatever the declaration says. A <code>state</code> of <code>failed</code> in a successful reply means the kernel took the row and could not activate it. The reply still carries the <code>fiber_id</code> so the client can unregister it.</p>
+
+  <h3>Heartbeats and disposal</h3>
+  <p>The client proposes a heartbeat period in <code>plugin/register</code>, and 0 means the kernel default of 1,000 ms (<code>heartbeat_ms</code> in the <code>rpc-server</code> config). Each <code>plugin/heartbeat</code> moves the fiber's deadline to three periods from now. A monitor task scans every half period, clamped to between 10 ms and 5 s. When a deadline passes, the kernel does three things in order:</p>
+  <ol class="steps">
+    <li><div><strong>Announce.</strong> It sends <code>plugin/state</code> with <code>state: "disposed"</code> and <code>error: "heartbeat timeout"</code> to every connection.</div></li>
+    <li><div><strong>Record.</strong> It appends a <code>health/plugin_heartbeat_timeout</code> event.</div></li>
+    <li><div><strong>Dispose.</strong> It disposes the fiber. Everything the fiber registered is undone in reverse order: its streams, its capabilities, its provided services.</div></li>
+  </ol>
+  <p>A client disposes the same way by calling <code>plugin/unregister</code>, and a dropped connection does it through the connection's close hook. The three routes end in the same disposal, so the cleanup code exists once.</p>
+
+  <h3>Executions and disconnect</h3>
+  <p>To run an admitted motion, the kernel sends <code>capability/execute</code> with the parameters as clamped by the rule chain. <code>params</code> equals <code>proposal.params</code> by contract, so an executor that reads either one sees the checked values. The client must answer <code>{accepted: true}</code> within <code>execute_accept_ms</code> (2,000 ms by default). Otherwise the execution fails. The client then runs the work and sends <code>capability/heartbeat</code> while it runs and <code>capability/result</code> at the end. On a cancel the kernel sends <code>capability/cancel</code> and waits <code>cancel_grace_ms</code> (500 ms) for a real result before it writes its own outcome.</p>
+  <p>If the connection drops mid-motion, the kernel does not wait for a lease. It cancels the running execution at once with the reason <code>adapter disconnected</code>, frees the motion slot, and records <code>safety/adapter_lost</code> naming the plugin and the affected executions. The brain sees <code>cancelled</code> and not a failure. <code>crates/oeh-rpc/tests/disconnect_release.rs</code> checks that the slot is free by proposing a <code>walk</code> afterwards and finding no <code>act/preempted</code>.</p>
+  <p>The same close hook returns everything else a connection held: its brains are detached, its <code>log/tail</code> observer removed, its approval service released, and its fibers disposed.</p>
+
+  <h2>Frames take another road</h2>
+  <p>Frames never travel as JSON-RPC. A 500 Hz state stream would flood the connection that carries proposals and approvals. The protocol only names a channel, and the bytes move through iceoryx2 shared memory (<code>crates/oeh-rpc/src/frames.rs</code>).</p>
+  <ul>
+    <li><strong>Channel name.</strong> <code>oeh/&lt;run_tag&gt;/&lt;stream_id&gt;</code>, with a notification service at <code>.../ev</code>. The run tag is the <code>run_tag</code> config key, or else the name of the world-log run directory, or else <code>local-&lt;pid&gt;</code>. Service names are machine-global, so two kernels on one host need different tags. Clients take the name from the reply and never build it.</li>
+    <li><strong>Plugin to kernel (ingress).</strong> For each stream declared in <code>plugin/register</code>, the kernel starts a thread that reads the plugin's channel and ingests samples into the frame store. To everything above, the stream looks like one from an in-process driver.</li>
+    <li><strong>Kernel to client (egress).</strong> <code>stream/subscribe</code> returns <code>{stream_id, channel, schema_id}</code>. For a stream produced inside the kernel it starts an egress thread on first use. A stream a remote plugin publishes already has its own channel, so the kernel returns that name and starts nothing. A stream never has both, which would feed the kernel its own frames.</li>
+    <li><strong>Size.</strong> The kernel's egress publisher takes frames up to 1 MiB by default (<code>frames.max_bytes</code>) and drops larger ones.</li>
+  </ul>
+
+  <h2>Errors and limits</h2>
+  <p>The error codes are in <code>oeh_proto::rpc::code</code> and mirrored in <code>oeh_sdk.protocol.code</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Code</th><th>Name</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td class="num">-32700</td><td><code>PARSE</code></td><td>The line is not valid JSON.</td></tr>
+      <tr><td class="num">-32600</td><td><code>INVALID_REQUEST</code></td><td>Empty line, wrong <code>jsonrpc</code>, bad <code>id</code> type, or an unrecognised envelope.</td></tr>
+      <tr><td class="num">-32601</td><td><code>METHOD_NOT_FOUND</code></td><td>Unknown request method. The message is the method name.</td></tr>
+      <tr><td class="num">-32602</td><td><code>INVALID_PARAMS</code></td><td><code>params</code> do not fit the method, or a limit was exceeded. <code>data</code> holds the detail.</td></tr>
+      <tr><td class="num">-32603</td><td><code>INTERNAL</code></td><td>The handler panicked or a result could not be encoded.</td></tr>
+      <tr><td class="num">-32000</td><td><code>KERNEL_GONE</code></td><td>The kernel's operation channel is closed. Do not retry. The SDK also uses it when its own connection is closed.</td></tr>
+      <tr><td class="num">-32001</td><td><code>NOT_ATTACHED</code></td><td>This connection holds no such brain, turn, fiber, approval service, or the stream is unknown.</td></tr>
+      <tr><td class="num">-32002</td><td><code>REFUSED</code></td><td>A policy refusal: reserved event kind, duplicate registration, budget exceeded, closed connection.</td></tr>
+      <tr><td class="num">-32003</td><td><code>TIMEOUT</code></td><td>A request timed out.</td></tr>
+    </tbody>
+  </table></div>
+  <p>A rule refusing a proposal is not an error. <code>turn/propose</code> succeeds and its <code>outcome</code> says <code>refused</code>, with a reason.</p>
+  <p>Defaults for the other limits, all keys of the <code>rpc-server</code> row:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Key</th><th>Default</th><th>Guards</th></tr></thead>
+    <tbody>
+      <tr><td><code>max_event_bytes</code></td><td class="num">65,536</td><td>Bytes an <code>event/emit</code> leaves in the log: payload plus <code>kind</code>, <code>collapse_key</code>, <code>trace_id</code>. Each of those three strings is also capped at 256 bytes.</td></tr>
+      <tr><td><code>max_replay_page</code></td><td class="num">4,096</td><td>Events per <code>log/replay</code>. A larger <code>limit</code> is clamped. <code>done: false</code> means more remain.</td></tr>
+      <tr><td><code>max_connections</code></td><td class="num">256</td><td>Live connections.</td></tr>
+      <tr><td><code>max_fibers_per_conn</code></td><td class="num">16</td><td>Plugins per connection.</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>log/tail</code> replays at most the latest 1,024 events at subscribe time and reports where it started in <code>from</code>. Older history comes from <code>log/replay</code>, whose <code>dir</code> must be a relative run tag under the log root.</p>
+
+  <h2>The Python SDK</h2>
+  <p><code>python/oeh-sdk</code> has no runtime dependencies and uses asyncio. It connects over a Unix socket with <code>Client.connect_uds</code>, or over any stream pair with <code>Client.from_streams</code>. It does not speak WebSocket. The package exports the four roles below plus <code>RpcError</code>, <code>StreamDecl</code>, <code>CapabilityDecl</code>, <code>ExecCtx</code>, <code>TurnCtx</code>, <code>StreamChannel</code>, the method table (<code>METHODS</code>, <code>PARAMS</code>, <code>RESULTS</code>, <code>code</code>) and the <code>protocol</code> module. Frame transport lives in <code>oeh_sdk.frames</code> (<code>FramePublisher</code>, <code>FrameSubscriber</code>), which needs the <code>frames</code> extra and is imported on its own.</p>
+  <div class="cards two">
+    <div class="card"><h3>Client</h3><p>The connection. <code>call</code> sends a request and raises <code>RpcError</code> on failure. <code>notify</code> sends a notification. <code>on_request</code> answers a kernel request and replaces any earlier handler. <code>on_notification</code> subscribes to a kernel notification and may be called many times.</p></div>
+    <div class="card"><h3>Plugin</h3><p>A remote fiber. The <code>capability</code> decorator declares a capability and its handler. <code>register</code> sends the manifest, then starts the heartbeat. <code>unregister</code> waits for the kernel. <code>disposed</code> is an event set when the kernel disposes the fiber.</p></div>
+    <div class="card"><h3>Brain</h3><p>Override <code>on_turn</code>, and optionally <code>on_steer</code> and <code>on_interrupt</code>. <code>attach</code> returns the cursor. The turn context <code>TurnCtx</code> offers <code>propose</code>, <code>say</code>, <code>ask_human</code> and <code>done</code>.</p></div>
+    <div class="card"><h3>Approver</h3><p>Override <code>decide</code>, which returns <code>(allow, reason)</code>. The default denies. <code>attach</code> takes over the approval role, and <code>on_detached</code> is called when another connection takes it.</p></div>
+  </div>
+
+  <h3>Client</h3>
+  <pre><code>import asyncio
+from oeh_sdk import Client
+
+async def main():
+    client = await Client.connect_uds("./run/oeh.sock")
+    print((await client.call("robot/state"))["fsm"])   # "STANDING"
+    client.on_notification("event", lambda ev: print(ev["kind"]))
+    await client.call("log/tail", {"prefixes": ["obs", "act"]})
+    await client.closed.wait()
+
+asyncio.run(main())</code></pre>
+
+  <h3>Plugin</h3>
+  <p>The SDK allows one <code>Plugin</code> per <code>Client</code>, because <code>capability/execute</code> is one handler per connection. The kernel itself allows several fibers per connection. A second <code>register</code> on a held connection raises <code>RuntimeError</code>.</p>
+  <pre><code>from oeh_sdk import Plugin, StreamDecl
+
+p = Plugin(name="py-arm", provide=["adapter.arm"],
+           streams=[StreamDecl("arm_state", "oeh.ArmState", 50.0)],
+           heartbeat_ms=1000)
+
+@p.capability("wave", "motion", "low", {"type": "object"}, lease_ttl_s=2.0)
+async def wave(params, ctx):
+    ctx.heartbeat()                 # hold the lease while you work
+    if ctx.cancelled.is_set():      # e-stop, interrupt, expired lease
+        return {"stopped": True}
+    return {"waved": params["times"]}
+
+await p.register(client)
+channel = p.channels["arm_state"].channel   # publish frames here
+await p.disposed.wait()                     # the kernel disposed the fiber</code></pre>
+  <p>The SDK accepts the execution first and runs the body in a task. It sends <code>capability/result</code> with <code>ok: true</code> when the handler returns, and with <code>ok: false</code> and the exception's <code>repr</code> when it raises. <code>ctx.cancelled</code> is set when <code>capability/cancel</code> arrives. The handler decides how to stop, and the kernel waits its grace period for the true result. The heartbeat loop beats every <code>heartbeat_ms / 2</code> and gives up after three failed beats in a row. It marks the plugin disposed at once when the kernel answers <code>NOT_ATTACHED</code> or <code>REFUSED</code>.</p>
+
+  <h3>Brain</h3>
+  <pre><code>from oeh_sdk import Brain
+
+class Fast(Brain):
+    brain_id = "fast"
+    wake_policy = {"default": "accumulate", "rules": {"obs/person": "wake"}}
+
+    async def on_turn(self, turn):
+        out = await turn.propose("walk", {"vx": 0.2, "duration_s": 1.0})
+        if out["outcome"] == "refused":
+            await turn.say(f"I cannot: {out['reason']}")
+        await turn.done()
+
+    async def on_steer(self, observation): ...
+    async def on_interrupt(self): ...
+
+await Fast().attach(client)</code></pre>
+  <p>A wake-policy action is one of <code>ignore</code>, <code>accumulate</code>, <code>wake</code>, <code>steer</code>, <code>interrupt</code>. The kernel rejects unknown keys in the policy. <code>propose</code> returns the outcome object: <code>executed</code> with a result, or <code>refused</code>, <code>failed</code>, <code>cancelled</code>, <code>preempted</code> with a reason. If <code>on_turn</code> raises, the SDK ends the turn itself with <code>turn/done</code> and a reason that names only the exception type. How a brain behaves inside the kernel is on <a href="brains.html">Brain contract and native loop</a>.</p>
+
+  <h3>Approver</h3>
+  <pre><code>from oeh_sdk import Approver
+
+class Console(Approver):
+    name = "operator-1"
+
+    async def decide(self, request):
+        return (True, "looks safe")     # (allow, reason)
+
+await Console().attach(client)</code></pre>
+  <p>The request dictionary holds <code>ask_id</code>, <code>proposal</code>, <code>spec</code>, <code>reason</code> and <code>trace</code>. The kernel treats an approver that is unreachable, slow, or malformed as a denial. It sends no cancellation for an abandoned question, so a console must time out its own prompts. <a href="admission.html">Admission and execution</a> shows where the decision sits in the chain.</p>
+
+  <h3>How the SDK is tested</h3>
+  <p><code>tests/test_protocol.py</code> walks the shared fixtures and fails when the Rust and Python method lists differ. Every other test starts a real kernel with <code>oeh run --profile profiles/dev-mock-rpc.yaml</code> in a temporary directory and connects to it over a real socket.</p>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="k" href="kernel.html"><b>Kernel assembly</b><span>The fibers a remote plugin joins.</span></a>
+    <a class="b" href="brains.html"><b>Brain contract and native loop</b><span>What a brain does with a turn.</span></a>
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>What happens after turn/propose.</span></a>
+    <a class="s" href="adapters.html"><b>Adapters and capabilities</b><span>What a remote plugin declares and executes.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

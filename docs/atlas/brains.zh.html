@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>脑的契约与原生循环</title>
+<meta name="claude:search" content="脑在 OpenEmbodied Harness 内核中是什么，内置的模型循环如何工作。涵盖 BrainSink 契约、接入一个脑、回合句柄（propose、done、say、ask_human、note）、trace id、回合超时、每个脑的会话日志、内置的脑、原生循环的逐步过程、工具投影与屏障调用，以及收件箱。属于 OEH Atlas 文档。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="brains.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>接缝</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="brains.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">接缝 &#183; 上方的算法</span>
+  <h1>脑的契约与原生循环</h1>
+  <p class="lede">对内核来说，脑（brain）是一个带三个回调的对象。内核把一份观测和一个回合句柄交给它，它返回若干提案，最后返回一个 <code>done</code>。内核决定脑何时被唤醒，并记录脑做了什么；脑决定自己想什么。内置的原生循环是这份契约的一种实现：每次唤醒，它都与模型展开一段简短的对话；模型的每次工具调用，它都转成一个提案。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-kernel/src/brains.rs</code><code>crates/oeh-kernel/src/proposal.rs</code><code>crates/oeh-kernel/src/builtin/</code><code>crates/oeh-brain/src/native/</code><code>crates/oeh-brain/src/tools.rs</code><code>crates/oeh-brain/src/inbox.rs</code><code>crates/oeh-brain/src/builtin/</code></div>
+
+  <h2>内核眼中的脑</h2>
+  <p>契约是 trait <code>BrainSink</code>，定义在 <code>crates/oeh-kernel/src/brains.rs</code> 中。脑实现三个方法，由内核来调用。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>回调</th><th>内核何时调用</th><th>脑要做什么</th></tr></thead>
+    <tbody>
+      <tr><td><code>on_turn(obs, turn)</code></td><td>一次唤醒在空闲的脑上开启了一个回合。</td><td>开始思考。保存 <code>TurnHandle</code>，稍后用 <code>done</code> 结束回合。</td></tr>
+      <tr><td><code>steer(obs)</code></td><td>回合运行期间，收到 <code>steer</code> 动作，或一次定向的引导或注入。</td><td>把新的观测并入正在运行的回合。</td></tr>
+      <tr><td><code>interrupt()</code></td><td>回合运行期间，收到 <code>interrupt</code> 动作。</td><td>停止这个回合的工作。回合由内核自己关闭。</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout inv"><p><strong>回调不得阻塞。</strong>回调运行在内核的路由任务、超时任务，或调用 <code>done</code> 的那个任务上。回调一旦阻塞，所有脑的路由都会被拖住。要做实际工作的脑应当保存句柄，启动自己的任务，然后立即返回。</p></div>
+  <p>脑始终处于三种状态之一：<code>BrainStatus::Idle</code>、<code>Running</code> 或 <code>Maintenance</code>。每个脑同时最多打开一个回合。脑不在空闲状态时到来的唤醒会被暂存，当前回合结束后，内核再开启下一个回合。就唤醒而言，<code>Maintenance</code> 算作运行中，并且不受回合超时的限制，所以脑可以在工作完成后做较慢的收尾，而不会被中途切断。每种唤醒动作的作用，以及唤醒预算如何运作，见<a href="world-log.zh.html">世界日志与观测</a>。</p>
+  <p>脑不能做什么同样重要。它没有本体的句柄，也没有通向插件的直连通道。它想做的一切都经由 <code>propose</code>，由准入来判定。见<a href="admission.zh.html">准入与执行</a>。</p>
+
+  <h2>接入一个脑</h2>
+  <p><code>Brains::attach(brain_id, policy, sink)</code> 用脑的唤醒策略注册一个脑，并返回一个清理函数。这个 id 就是脑在各处的名字：游标表里、事件里、会话日志的文件名里、提案里。</p>
+  <ul>
+    <li><strong>id。</strong>不能为空，也不能含有 <code>/</code>、<code>\</code> 或 <code>..</code>，因为它会成为文件名。已被接入的 id 会被拒绝，错误为 <code>AlreadyAttached</code>；这项检查在打开任何文件之前进行。</li>
+    <li><strong>游标。</strong>从日志的最后一个事件开始。脑永远看不到它接入之前的事件。</li>
+    <li><strong>纪元。</strong>每次接入都会得到一个新的纪元编号。同一个 id 先前接入留下的句柄，无法关闭新接入的脑，也无法向其写入。</li>
+    <li><strong>写入的内容。</strong>一个带有 id 和起始游标的 <code>brain/attach</code> 事件，以及脑的会话日志中的一条 <code>Attached</code> 记录。</li>
+    <li><strong>断开。</strong>调用清理函数即移除这个脑。仍然打开的回合会得到一个最终的 <code>brain/turn_end</code>，原因为 <code>detached</code>，然后写入 <code>brain/detach</code>。无论调用多少次注销，这一切只发生一次。</li>
+  </ul>
+  <p>接入有两条路。进程内的插件，如 <code>mock-brain</code> 和 <code>brain-native</code>，会收到 <code>brains</code> 服务，并调用 <code>attach</code>，调用发生在各自的 <code>apply</code> 中。内核之外的进程则通过边界调用 <code>brain/attach</code>：这条连接就拥有这个脑，<code>brain/turn</code>、<code>brain/steer</code> 和 <code>brain/interrupt</code> 以通知的形式到达，连接关闭时脑随之断开。见<a href="protocol.zh.html">边界协议与 SDK</a>。</p>
+  <p><code>brains</code> 插件自身有三项设置。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>设置</th><th>默认值</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>session_dir</code></td><td><code>./logs/sessions</code></td><td>世界日志没有目录时，会话日志存放的位置。若世界日志有目录，会话日志放在运行目录内的 <code>sessions/</code> 下。</td></tr>
+      <tr><td><code>observation</code></td><td>32 个事件，8 KiB</td><td>展示给每个脑的观测预算。</td></tr>
+      <tr><td><code>turn_timeout_ms</code></td><td class="num">30000</td><td><code>Running</code> 回合在没有 <code>done</code> 的情况下最长可持续多久。0 表示关闭该检查。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>回合句柄</h2>
+  <p>每个回合都有一个 <code>TurnHandle</code>：脑的 id、回合编号、一个 <code>trace_id</code>，以及一条通向内核的私有链路。克隆它的开销很小。克隆不会增加权限：每次调用都会检查句柄是否仍指向脑的当前回合，过期的句柄什么也不会做。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>调用</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td><code>propose(capability, params)</code></td><td>把一个提案交给准入服务，返回其 <code>Outcome</code> 的 future。这是脑请求任何事情的唯一途径。</td></tr>
+      <tr><td><code>propose_with_id(...)</code></td><td>与上面相同，并在提议的那一刻同时返回提案 id。边界脑需要它，才能把自己的调用与 <code>act/*</code> 事件对应起来。</td></tr>
+      <tr><td><code>done(reason)</code></td><td>结束回合。会消耗掉句柄。克隆体再调一次 <code>done</code>，或在内核已关闭的回合上调用，都不会有任何效果。</td></tr>
+      <tr><td><code>note(entry)</code></td><td>把脑一侧的记录写入会话日志。只接受 <code>ModelOutput</code>、<code>ToolCall</code> 和 <code>ToolResult</code> 三种记录，其他种类都会报错。回合编号会被句柄自己的编号覆盖。</td></tr>
+      <tr><td><code>is_current()</code></td><td>句柄仍指向脑已打开的回合时为真。</td></tr>
+      <tr><td><code>enter_maintenance()</code>, <code>leave_maintenance()</code></td><td>让回合在 <code>Running</code> 与 <code>Maintenance</code> 之间切换。离开时会重新开始超时计时。</td></tr>
+    </tbody>
+  </table></div>
+  <h3>说话与提问都是提案</h3>
+  <p><code>say</code> 和 <code>ask_human</code> 都是能力，脑用 <code>propose("say", {"text": ...})</code> 和 <code>propose("ask_human", {"question": ...})</code> 来调用。它们与一次运动一样，要经过同样的词汇表检查、规则，以及被记录下来的 <code>act/*</code> 事件。边界方法 <code>turn/say</code> 和 <code>turn/ask_human</code> 只是薄薄的包装，恰好发出这样的提案。内核会顺带在会话日志中加一条 <code>Say</code> 或 <code>AskHuman</code> 记录。不存在把语音直接写进日志的旁门。</p>
+  <h3>内核如何处理一个提案</h3>
+  <ol class="steps">
+    <li><div><strong>检查。</strong>如果 Brains 服务已不在、回合已不是当前回合，或没有安装准入服务，future 会立即以 <code>Refused</code> 结束，原因分别是 <code>brains gone</code>、<code>turn is not current</code> 或 <code>no admission service</code>。</div></li>
+    <li><div><strong>编号。</strong>提案 id 是 <code>{trace_id}-p{n}</code>，<code>n</code> 在回合内从 1 开始计数。从未编号的提案报告为 <code>-p0</code>，它永远不会出现在日志中。</div></li>
+    <li><div><strong>记录。</strong>一条 <code>Proposal</code> 记录写入会话日志；对 say 和 ask_human 这两种能力，还会多写 <code>Say</code> 或 <code>AskHuman</code>。</div></li>
+    <li><div><strong>移交。</strong><code>Proposer</code>（即准入服务，用 <code>set_proposer</code> 安装，同一时间只有一个）返回一个 future。它必须立即返回，把工作放在 future 内部完成。</div></li>
+    <li><div><strong>记录结果。</strong>另一个任务等待这个 future，并写入一条 <code>Outcome</code> 记录。即使脑丢弃了 future，即使回合期间被打断，这个任务也照样运行，所以日志里永远不会出现有提案而没有结局的情况。</div></li>
+  </ol>
+  <h3>结果如何回到脑</h3>
+  <p>结果通过三种方式到达脑。</p>
+  <ul>
+    <li><strong>future。</strong>它的结果是以下之一：<code>Executed { result }</code>、<code>Refused { reason }</code>、<code>Failed { error }</code>、<code>Preempted</code> 或 <code>Cancelled { reason }</code>。如果运行时在此期间关闭，脑得到的是 <code>Cancelled</code>。对边界脑来说，这就是 <code>turn/propose</code> 的返回结果。</li>
+    <li><strong>会话日志。</strong><code>Outcome</code> 记录带有提案 id。</li>
+    <li><strong>世界日志。</strong>准入会写入 <code>act/*</code> 事件，带有同样的 trace id 和提案 id。唤醒策略可以把它们变成唤醒或引导。随附的 fast 策略会在 <code>act/refused</code> 上引导。</li>
+  </ul>
+
+  <h2>一个回合的一生</h2>
+  <p>下图跟随一个回合，从唤醒走到最后的 <code>done</code>。每个箭头旁的文字说明沿它传递的内容，箭头下方的文字说明写入世界日志的内容。</p>
+  <figure>
+    <svg viewBox="0 0 880 470" role="img" aria-label="内核、脑与准入之间一个回合的时序。内核发送带有观测的 on_turn，并写入 brain/wake、brain/turn_start 和 brain/cursor。脑向准入发送零个或多个提案，准入写入带有相同 trace id 的 act 事件，每次都返回一个结果。脑最后发送 done，内核写入 brain/turn_end。下方的方框列出回合结束的另外三种方式。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="30" y="16" width="180" height="38" rx="8" style="fill:var(--surface);stroke:var(--l-kernel)"/>
+        <rect x="350" y="16" width="180" height="38" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+        <rect x="670" y="16" width="180" height="38" rx="8" style="fill:var(--surface);stroke:var(--l-control)"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="40">内核（Brains）</text><text x="440" y="40">脑</text><text x="760" y="40">准入与执行器</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity="0.5">
+        <path d="M120 54V372"/><path d="M440 54V372"/><path d="M760 54V372"/>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M120 100H438"/><path d="M440 190H758"/><path d="M758 262H442"/><path d="M440 340H122"/>
+      </g>
+      <g font-size="12" fill="currentColor">
+        <text x="280" y="92" text-anchor="middle" class="mono">on_turn(observation, handle)</text>
+        <text x="132" y="120" font-size="11">内核写入 brain/wake、</text>
+        <text x="132" y="134" font-size="11">brain/turn_start、brain/cursor</text>
+        <text x="600" y="182" text-anchor="middle" class="mono">propose(capability, params)</text>
+        <text x="600" y="208" text-anchor="middle" font-size="11">准入写入 act/proposed</text>
+        <text x="600" y="222" text-anchor="middle" font-size="11">直到 act/result，trace_id 相同</text>
+        <text x="600" y="254" text-anchor="middle" class="mono">Outcome</text>
+        <text x="600" y="280" text-anchor="middle" font-size="11">Executed、Refused、Failed、</text>
+        <text x="600" y="294" text-anchor="middle" font-size="11">Preempted 或 Cancelled</text>
+        <text x="428" y="226" text-anchor="end" font-size="11">零个或多个提案，</text>
+        <text x="428" y="240" text-anchor="end" font-size="11">可依次发出，也可同时发出</text>
+        <text x="280" y="332" text-anchor="middle" class="mono">done(reason)</text>
+        <text x="132" y="360" font-size="11">内核写入 brain/turn_end</text>
+      </g>
+      <rect x="30" y="392" width="820" height="62" rx="8" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 4"/>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="440" y="414">脑说出 done 之前，内核也可以关闭回合：</text>
+        <text x="440" y="432">interrupt 动作（interrupted）&#183; 回合超时（timeout，并写入 brain/error 事件）&#183; 断开（detached）。</text>
+        <text x="440" y="447" font-size="11">图中每个事件都带有该回合的 trace_id。</text>
+      </g>
+    </svg>
+    <figcaption>控制侧的一个回合。脑从不直接与准入对话：它的提案经由回合句柄传递，句柄为提案编号，并把它们记入会话日志。</figcaption>
+  </figure>
+  <h3>Trace id</h3>
+  <p>回合开启时，内核生成形如 <code>t-&lt;epoch&gt;-&lt;turn&gt;-&lt;wake seq&gt;</code> 的 trace id。这个回合的每个 <code>brain/*</code> 事件都带着它，回合中各提案对应的每个 <code>act/*</code> 事件也带着它，因为它是提案的一部分。按某个 trace id 过滤世界日志，就能得到一个回合的完整经过：唤醒、模型调用、提案、判定和结束。例外是 <code>brain/attach</code> 和 <code>brain/detach</code>，它们不属于任何回合；还有 <code>brain/inject</code>，它被刻意写成不带 trace。</p>
+  <h3>回合结束的几种方式</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th><code>brain/turn_end</code> 中的原因</th><th>由谁关闭</th></tr></thead>
+    <tbody>
+      <tr><td>脑传给 <code>done</code> 的任何值</td><td>脑自己。</td></tr>
+      <tr><td><code>interrupted</code></td><td>内核，在收到 <code>interrupt</code> 动作时。它先调用脑的 <code>interrupt()</code>，并丢弃暂存的唤醒。新回合随即开始。</td></tr>
+      <tr><td><code>timeout</code></td><td>内核的超时扫描，当某个 <code>Running</code> 回合的时长超过 <code>turn_timeout_ms</code> 时。扫描每隔超时时长的四分之一运行一次，间隔在 5 ms 到 1 s 之间。它还会写入 <code>brain/error</code>，原因为 <code>turn_timeout</code>（显著度 200）。</td></tr>
+      <tr><td><code>detached</code></td><td>内核，当脑在回合打开时被断开。</td></tr>
+    </tbody>
+  </table></div>
+  <p>只有其中一种能胜出。关闭操作在同一把锁下检查回合编号、纪元和状态，所以超时之后迟到的 <code>done</code> 不会产生任何效果，也无法再添加第二个 <code>turn_end</code>。</p>
+  <h3>会话日志</h3>
+  <p>每个接入的脑都有自己的文件 <code>&lt;brain_id&gt;.session.jsonl</code>，记录脑看到了什么、做了什么。写入线程、队列和刷盘规则见<a href="world-log.zh.html">世界日志与观测</a>。一个回合产生的记录，按顺序是：</p>
+  <ul>
+    <li><strong>内核写的。</strong><code>Attached</code>、<code>TurnStart</code>、<code>Observation</code>（或 <code>Steer</code>）、<code>Interrupt</code>、<code>TurnEnd</code>。</li>
+    <li><strong>来自 propose 的。</strong><code>Proposal</code>，然后是 <code>Outcome</code>，另外还有 <code>Say</code> 和 <code>AskHuman</code>。</li>
+    <li><strong>来自脑，经由 <code>note</code> 的。</strong><code>ModelOutput</code>、<code>ToolCall</code>、<code>ToolResult</code>。完整的模型文本就存放在这里；世界日志只得到长度和计数。</li>
+  </ul>
+  <p>内核自身的记账写入，以及结果任务的写入，只检查纪元，所以在下一个回合开始后才到达的结果，仍会记在它自己的回合编号之下。句柄发起的写入则同时检查纪元和回合，所以过期的句柄无法把记录写到错误的回合下。</p>
+
+  <h2>随附的脑</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>插件或类型</th><th>它是什么</th></tr></thead>
+    <tbody>
+      <tr><td><code>mock-brain</code><br><span class="chip">oeh-kernel</span></td><td>不带模型的脑。它写入 <code>brain/mock_turn</code>、<code>brain/mock_steer</code> 和 <code>brain/mock_interrupt</code> 事件。设置了 <code>propose_on_wake</code> 时，它在每次唤醒时提议一个固定的能力，在该回合的 trace id 下记录 <code>brain/mock_outcome</code>，然后以 <code>done("completed")</code> 结束。没有设置时，它立即结束回合。mock 配置档使用它。</td></tr>
+      <tr><td><code>brain-native</code><br><span class="chip">oeh-brain</span></td><td>下文介绍的模型循环。它根据配置档构建模型，把各项能力投影为工具，并接入一个 <code>NativeBrain</code>。</td></tr>
+      <tr><td><code>ScriptedModel</code><br><span class="chip">oeh-brain</span></td><td>一个假模型，读取 YAML 脚本，每次模型调用对应一个条目，用于没有 API key 的运行和测试。条目给出文本和工具调用，或者注入一种故障：缺少 key、流中断、panic、延迟，或一次永不返回的调用。脚本用完后，每次调用都返回空文本并结束回合。<code>dev-native</code> 配置包在脚本上运行两个 <code>brain-native</code> 行。</td></tr>
+      <tr><td><code>brain-codex</code></td><td>把一个 <code>codex app-server</code> 子进程当作脑来运行，走 JSON-RPC，而不是模型线路。</td></tr>
+      <tr><td><code>brain-teacher</code></td><td>单决策的脑：由一个数据包唤醒，通过 Codex app-server 客户端给出一个决策。</td></tr>
+    </tbody>
+  </table></div>
+  <p>实时语音链路是模型线路，不是脑。它位于 <code>crates/oeh-brain/src/transport/realtime.rs</code>。</p>
+
+  <h2>原生循环</h2>
+  <p><code>NativeBrain</code>（<code>crates/oeh-brain/src/native/mod.rs</code>）实现了 <code>BrainSink</code>。它的 <code>on_turn</code> 保存一个槽位，槽位里放着该回合的收件箱（inbox），再启动一个运行该回合的任务，然后返回。新回合会替换旧槽位，并中止旧任务。interrupt 会中止任务，但不调用 <code>done</code>，因为内核已经自己关闭了回合。断开同样会中止它。每一步都以检查 <code>is_current</code> 开始，回合已不是当前回合的任务会直接退出，不写入任何内容。</p>
+  <h3>第一步之前</h3>
+  <ol class="steps">
+    <li><div><strong>检查工具表。</strong>循环把能力注册表的代数与工具表投影时所依据的代数相比，若有变化就重新投影。此后工具表在整个回合内保持固定。</div></li>
+    <li><div><strong>渲染观测。</strong>唤醒时的观测变成第一条用户消息，格式为纯文本行：先是一个头部，含唤醒种类、<code>t_kernel</code> 和序号范围，然后是 <code>## State</code> 和 <code>## Events</code>。每个折叠后的事件以紧凑 JSON 显示其最后一个载荷，并带上计数，形如 <code>kind x3: {...}</code>。缺失的部分写作 <code>(none)</code>。一次渲染的上限是 32 KiB。</div></li>
+    <li><div><strong>加入收件箱。</strong>回合收件箱里已有的内容，会追加在 <code># Inbox</code> 之下。</div></li>
+    <li><div><strong>附加图像。</strong>如果唤醒事件是相机事件 <code>obs/robot_rgb</code>，消息会把它的图像作为附件带上：一到三张，每张是小于 2 MiB 的 JPEG 或 PNG data URL，相机名各不相同。图像只取自唤醒该回合的那个事件本身，绝不取自路径或 URL，文本形式只显示它们的大小。格式有误的一组图像会使回合失败，报 <code>error: ...</code> 并写入 <code>brain/request-error</code>。</div></li>
+  </ol>
+  <h3>系统前缀</h3>
+  <p>系统文本由 <code>system_prefix</code>（位于 <code>native/prompt.rs</code>）构建：先是角色设定，然后是 <code># Tools</code> 一节，每个工具一行 <code>name: description</code>，按名称排序；再是 <code># Skills</code> 一节，每个技能一行，只有至少存在一个技能时才有（截断到 4 KiB）。其中不含时间和计数器。文本在各步之间逐字节相同，这样可以让提供方的提示缓存保持有效。只有在投影的工具表改变，或某次复盘写入了技能之后，它才会变化。观测、收件箱和引导都放在用户消息里，绝不进入系统文本。技能如何写入，见下文<a href="#self-revision">受保护的自我修订</a>。</p>
+  <h3>循环</h3>
+  <figure>
+    <svg viewBox="0 0 880 430" role="img" aria-label="原生循环。渲染好的观测和收件箱进入第一步。每一步中，循环调用模型，运行模型要求的工具批次，扩展对话记录并领取收件箱，然后开始下一步。循环有四个出口：模型不要求工具时的 end_turn，模型调用失败时的出错，工具批次运行过久时的步骤超时，以及最后一个允许的步骤之后的 max_steps。">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="30" y="30" width="200" height="60" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+        <rect x="330" y="30" width="240" height="60" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+        <rect x="630" y="170" width="200" height="60" rx="8" style="fill:var(--surface);stroke:var(--l-control)"/>
+        <rect x="330" y="300" width="240" height="60" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+      </g>
+      <g font-size="13" text-anchor="middle" fill="currentColor">
+        <text x="130" y="56" font-weight="600">渲染并附加</text><text x="130" y="74" font-size="11.5">观测、收件箱、图像</text>
+        <text x="450" y="56" font-weight="600">调用模型</text><text x="450" y="74" font-size="11.5">brain/request，重试，回退</text>
+        <text x="730" y="196" font-weight="600">运行工具批次</text><text x="730" y="214" font-size="11.5">每个调用是一个提案</text>
+        <text x="450" y="326" font-weight="600">扩展对话记录</text><text x="450" y="344" font-size="11.5">助手消息、工具消息、收件箱</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah2)">
+        <path d="M230 60H328"/>
+        <path d="M570 60H730V168"/>
+        <path d="M730 230V330H572"/>
+        <path d="M450 298V92"/>
+        <path d="M350 90V122"/><path d="M540 90V122"/><path d="M628 200H598"/><path d="M450 360V392"/>
+      </g>
+      <g font-size="11.5" fill="currentColor">
+        <text x="279" y="52" text-anchor="middle">第一条消息</text>
+        <text x="650" y="52" text-anchor="middle">工具调用</text>
+        <text x="650" y="322" text-anchor="middle">结果</text>
+        <text x="460" y="250">下一步</text>
+        <text x="350" y="138" text-anchor="end">end_turn</text>
+        <text x="552" y="138">出错：模型调用失败</text>
+        <text x="592" y="204" text-anchor="end">步骤超时</text>
+        <text x="462" y="408">max_steps</text>
+      </g>
+    </svg>
+    <figcaption>一步就是绕循环走一圈。入口框每个回合只运行一次。四个短出口是循环自己的退出方式，每个都以所示的原因结束回合。</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>请求。</strong>循环写入 <code>brain/request</code>（提供方、模型、线路、步骤编号，以及手头的工具名），并发送系统前缀、对话记录和工具规格。<code>max_tokens</code> 默认为 2048。<code>temperature</code> 仅在配置了时才发送，因为有些线路会拒绝任何取值。</div></li>
+    <li><div><strong>流式接收。</strong>收集模型的各个事件：文本、完整的工具调用、用量和警告。重试以及回退到下一个模型都在这次调用内部完成，并记为 <code>brain/request-error</code>、<code>brain/retry</code> 和 <code>brain/fallback</code>。各种线路格式位于 <code>crates/oeh-brain/src/transport/</code>。用量记为 <code>brain/usage</code>。</div></li>
+    <li><div><strong>记录。</strong>完整文本经由 <code>note</code> 进入会话日志。世界日志得到 <code>brain/model_output</code>，其中有字符数和工具调用数。</div></li>
+    <li><div><strong>判断。</strong>没有工具调用，或模型的停止原因是 end-of-turn，则回合结束。在第二种情况下，同一响应中的工具调用会被丢弃，不会运行。</div></li>
+    <li><div><strong>运行工具。</strong>每个调用在运行之前先记为 <code>brain/tool_call</code>，所以即使卡死也会留下记录。批次的运行方式见下文关于工具的部分，随后为每个调用写入 <code>brain/tool_result</code>，带有名称和一个 ok 标志。</div></li>
+    <li><div><strong>扩展并领取。</strong>对话记录中加入一条带有各调用的助手消息，以及每个结果各一条的工具消息（结果 JSON），顺序与模型给出的一致。然后领取收件箱，其中的内容变成一条新的用户消息。步骤计数加一。</div></li>
+  </ol>
+  <h3>停止条件与限制</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>退出</th><th>传给 <code>done</code> 的原因</th><th>限制与默认值</th></tr></thead>
+    <tbody>
+      <tr><td>模型不要求工具，或结束了自己的回合</td><td><code>end_turn</code></td><td>无。</td></tr>
+      <tr><td>一个工具批次之后，步骤数达到上限</td><td><code>max_steps</code></td><td><code>max_steps</code>，默认 8。一步是一次模型调用加上它的工具批次。取值 0 按 1 处理。</td></tr>
+      <tr><td>整条重试与回退链都失败了，或流中断了</td><td><code>error: &lt;message&gt;</code></td><td><code>step_timeout_ms</code>，默认 60,000，作用于模型调用。0 表示没有步骤限制。</td></tr>
+      <tr><td>工具批次超过了该步的期限</td><td><code>error: step timeout</code></td><td>同一个 <code>step_timeout_ms</code>。模型调用和它的工具批次共用一个期限。批次中的每个调用都记为 <code>brain/tool_result</code>，错误为 <code>timeout</code>。</td></tr>
+      <tr><td>循环发生了 panic</td><td><code>error: panicked</code></td><td>panic 会被捕获，所以脑不会一直停在 <code>Running</code>。</td></tr>
+      <tr><td>内核先一步关闭了回合</td><td>脑没有调用 <code>done</code></td><td>循环发现自己的句柄已经过期，便退出。</td></tr>
+    </tbody>
+  </table></div>
+  <p>内核的 <code>turn_timeout_ms</code> 是包住这一切的外层围栏。如果模型的流在文本已经到达之后中断，已收到的部分文本保留在会话日志中，<code>brain/request-error</code> 则记录丢失了多少字符和多少个工具调用。</p>
+  <p>循环结束之后、<code>done</code> 之前，<code>after_turn</code> 会为这个回合计数。每隔 <code>review.every_turns</code> 个回合（默认 10），它在 <code>Maintenance</code> 状态下运行一次有界的自我复盘，以 <code>review.timeout_ms</code>（默认 30,000）作为它自己的限时。复盘及其写入见下文<a href="#self-revision">受保护的自我修订</a>。一行配置可以设置 <code>isolated_camera_turns</code>：此时插件要求只走一步、不做复盘、使用明确的工具允许列表，状态图和收件箱都被省去，引导也被忽略。</p>
+
+  <h2>工具与收件箱</h2>
+  <h3>能力变成工具</h3>
+  <p>模型看到的是工具，循环根据实时的能力注册表来构建它们。<code>ToolRegistry::project_capabilities</code>（位于 <code>crates/oeh-brain/src/tools.rs</code>）把每项能力变成名为 <code>robot_&lt;capability&gt;</code> 的工具，所以 <code>say</code> 对应 <code>robot_say</code>。工具采用该能力自己的参数模式，描述则是它的类别和风险等级，例如 <code>speech/none capability say</code>。调用它，就会通过 <code>TurnHandle::propose</code> 以真实的能力名发出一个提案，所以脑没有任何绕过准入通向本体的路径。</p>
+  <ul>
+    <li><strong>结果。</strong>模型收到的是 JSON 形式的结果。只有结果为 <code>Executed</code> 时，调用才算 ok。拒绝或失败会连同原因一起回到对话记录中，模型因而可以修改计划。</li>
+    <li><strong>跳过的名字。</strong>名称中含有 <code>[a-z0-9_]</code> 之外字符的能力不会被投影；跳过列表变化时，会记录一条警告。</li>
+    <li><strong>一个例外。</strong><code>ask_slow_brain</code> 保留自己的名字，是手工注册的，并会立即返回一个 <code>ask_id</code>，不等待。问题是一个提案；另一个脑的回复稍后以 <code>brain/answer</code> 的形式到达，并按提问者的唤醒策略唤醒或引导提问者。在由提问唤醒的回合中，第一次成功的 <code>robot_say</code> 还会写入一个 <code>brain/answer</code> 事件，上限 1,024 字节。该回合中之后的 <code>robot_say</code> 调用只是普通的说话。</li>
+    <li><strong>回忆。</strong><code>recall_read</code>、<code>recall_grep</code> 和 <code>recall_glob</code> 在同一个沙箱根目录下读取脑的笔记。它们不经过内核，因为读笔记并不作用于世界。</li>
+    <li><strong>刷新。</strong>能力注册表的代数变化后，工具表在回合开始时重新投影，回合内部绝不重新投影。由较晚接入的适配器注册的能力，会在下一个回合出现。只有投影出的规格确实不同时，系统前缀才会重建。可选的 <code>allowed_tools</code> 列表会同时收窄展示的内容和可运行的内容。</li>
+  </ul>
+  <h3>屏障</h3>
+  <p>除非能力类别是 <code>Motion</code>，否则工具是<em>并发安全</em>的。<code>ToolRegistry::run_batch</code> 按模型给出的顺序运行一个批次，只有一条规则：连续的安全调用一起运行，不安全的调用是屏障。屏障之前的一切先完成，屏障单独运行，之后才开始后面的调用。结果按模型要求的顺序返回，所以调用 id 总是对得上。未知的工具名会立即返回一个错误结果，且不是屏障。处理函数发生 panic 时返回 <code>tool panicked</code>，不会丢失批次中的其他结果。写技能和写记忆的工具也是屏障，但它们只存在于复盘自己的工具表中，从不出现在普通回合里。单一运动槽的规则本身由准入强制执行，不在这里。</p>
+  <h3>收件箱</h3>
+  <p>回合运行期间，可能有输入到达：某个人的一句话、另一个脑的消息、一次引导。<code>Inbox</code>（位于 <code>crates/oeh-brain/src/inbox.rs</code>）用三条通道保存它们，每一步领取一次。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>通道</th><th>何时领取</th><th>是否唤醒空闲的脑</th></tr></thead>
+    <tbody>
+      <tr><td><code>Steer</code></td><td>下一步。</td><td>是，经由唤醒策略。</td></tr>
+      <tr><td><code>Inject</code></td><td>下一步。</td><td>收件箱本身不会。但发给空闲脑的定向 <code>brain/inject</code> 仍会开启一个回合，与定向引导一样。</td></tr>
+      <tr><td><code>Followup</code></td><td>之后的某个回合，每次领取一项。</td><td>不适用。</td></tr>
+    </tbody>
+  </table></div>
+  <p>一次领取会返回所有的 steer 和 inject 项，外加至多一个 followup，按投递顺序排序。在原生脑中，<code>steer</code> 回调会推入一个带有已渲染观测的 <code>Steer</code> 项。如果唤醒事件是 <code>brain/inject</code>，这一项则进入 <code>Inject</code> 通道，它的第一行是被注入的文本。循环把领取到的项渲染在 <code># Inbox</code> 之下，写成 <code>[steer]</code> 或 <code>[inject]</code> 行；如果这一块将超过 16 KiB，则保留最新的。原生脑不推入 followup，所以这条通道在那里始终为空。</p>
+  <p>回合结束时仍留在收件箱里的内容会被丢弃。循环会统计丢失了多少：最后一次领取之后才到达的 steer 和 inject 写成 <code>brain/inbox_dropped</code>，followup 写成 <code>brain/followup</code>，所以消失的消息也会留下痕迹。打断一个回合时，它的收件箱同样被丢弃，因为新回合的观测里已经带有这次打断。</p>
+
+<h2 id="self-revision">受保护的自我修订</h2>
+  <p>原生脑可以保留自己学到的东西：知识目录中的技能文件和记忆笔记。但它不能改写管辖它自己的东西。每次写入都经过同一个会留下记录的存储，指向配置的写入会被拒绝并记入日志。</p>
+  <h3>存储</h3>
+  <p><code>KnowledgeStore</code> 是原生脑写这些文件的唯一途径。一次写入按下面的顺序通过各项检查，第一处失败就会终止它，磁盘不会被碰到。</p>
+  <ol class="steps">
+    <li><div><strong>路径形状与链接。</strong>路径必须是三种允许的形状之一，不能有空段、<code>..</code>、开头的点，也不能是绝对路径。从根往下每个已存在的路径段都必须是真正的目录或文件，不能是符号链接。失败时为 <code>RsiError::BadPath</code>。</div></li>
+    <li><div><strong>受保护前缀。</strong>解析出的绝对路径不能位于任何受保护前缀之下。失败时为 <code>RsiError::Protected</code>。下一节会讲这一步。</div></li>
+    <li><div><strong>归属，仅限技能。</strong>已有的技能只能由创建它的行动者覆盖。否则：<code>RsiError::NotOwner</code>。这项检查先于哈希检查，所以不拥有该技能的写入者永远不会收到误导性的过期读取回答。记忆文档是有意共享的：任何行动者都可以更新，账本仍会记下是谁写的。</div></li>
+    <li><div><strong>先读后写。</strong>新文件不需要哈希。覆盖写入必须带上写入者上次读到的那个版本的 SHA-256，否则以 <code>RsiError::StaleRead</code> 失败。一把互斥锁让这项检查和写入成为同一个临界区。</div></li>
+    <li><div><strong>提交。</strong>旧内容被复制到 <code>.blobs/&lt;sha256&gt;</code> 并 fsync。对新文档，创建者写入 <code>.meta/</code>。新内容先写入同一目录下的临时文件，fsync 之后改名覆盖目标。最后追加一行账本并 fsync。</div></li>
+  </ol>
+  <p>提交的顺序是这样选的：崩溃发生在任何一步，留下的要么是旧内容，要么是新内容。备份在覆盖之前，账本行在改名之后。如果崩溃发生在改名与追加账本之间，就会留下一次没有账本行的变更，所以读取者要预期文件的哈希可能与最后一行账本不同。写入失败时会删除它的临时文件。</p>
+  <h3>账本</h3>
+  <p><code>skill_ledger.jsonl</code> 是普通的 JSON Lines，可以用 <code>tail</code> 或 <code>jq</code> 读取。每行包含：</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>字段</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>seq</code></td><td>从 1 开始，每次加一。下一个值从文件末尾读出，所以重启后依然成立。</td></tr>
+      <tr><td><code>ts_unix_ms</code></td><td>以毫秒计的挂钟时间，供人查看历史时使用。</td></tr>
+      <tr><td><code>actor</code></td><td>谁写的。复盘以 <code>review:&lt;brain_id&gt;</code> 署名。这个名字在构建工具表时就绑定到工具上，模型无法提供。</td></tr>
+      <tr><td><code>op</code></td><td><code>create</code>、<code>update</code> 或 <code>rollback</code></td></tr>
+      <tr><td><code>rel</code></td><td>文档路径</td></tr>
+      <tr><td><code>prev_sha256</code></td><td>变更前版本的哈希（创建时为 <code>null</code>）。它同时也是 <code>.blobs/</code> 中备份的文件名。</td></tr>
+      <tr><td><code>new_sha256</code>, <code>bytes</code></td><td>新内容的哈希和大小</td></tr>
+    </tbody>
+  </table></div>
+  <p>一行账本加上 <code>.blobs/</code>，就足以撤销一次变更。<code>KnowledgeStore::rollback(rel, to_sha256, actor)</code> 通过同一条写入路径恢复一个已备份的版本：先备份当前版本，受保护路径和技能归属的检查照常适用，账本中会多一行 <code>op: "rollback"</code>，所以回滚本身也可以被回滚。回滚是存储上的一个方法。复盘工具表里没有任何工具调用它，本仓库中除测试之外也没有其他代码调用它，所以撤销变更是操作员或某个程序的动作。读不出来的账本行会被跳过并给出警告，这样一行损坏的记录不会锁死其余部分。</p>
+
+  <h3>受保护路径与篡改事件</h3>
+  <p>能编辑自己技能的脑，就能改变自己的行为，所以限制放在 Rust 里，模型看到的永远只是一个错误。存储持有一组绝对路径前缀。每次写入或回滚之前，它先把目标解析为真实路径（对已存在的部分跟随符号链接），再按完整的路径段比较。即使存储的根目录被放进了受保护的文件夹，形状完全正确的 <code>skills/nav/SKILL.md</code> 仍会被拒绝，而 <code>bundles-old</code> 不会被 <code>bundles</code> 所覆盖。</p>
+  <p>这组前缀取自 <code>protected_paths</code> 键，该键位于 <code>brain-native</code> 行中。相对路径的条目相对于存放配置档文件的文件夹解析（取自 <code>$OEH_PROFILE</code>），而不是相对于进程的工作目录，所以由服务管理器启动的内核与手动启动的内核得到同一组前缀。两个 Unitree 配置包 <code>bundles/unitree-sim.yaml</code> 和 <code>bundles/unitree-real.yaml</code>，对 fast 脑和 slow 脑使用同一份列表：</p>
+  <pre><code>protected_paths: [., ../bundles, ../patch, ../wake, ../providers, ../scripts, ../crates]</code></pre>
+  <p>从 <code>profiles/</code> 文件夹来读，就是：配置档文件夹本身（<code>.</code>），然后是仓库根目录下的 <code>bundles</code>、<code>patch</code>、<code>wake</code>、<code>providers</code>、<code>scripts</code> 和 <code>crates</code>。省略 <code>protected_paths</code> 时，代码会推导出一组：配置档文件、仓库的 <code>bundles</code>、<code>patch</code>、<code>wake</code> 和 <code>profiles</code> 文件夹始终包含，而 <code>rules</code> 和 <code>prompts</code> 仅在这些文件夹存在时才包含。推导出的这组不包含 <code>providers</code>、<code>scripts</code> 或 <code>crates</code>。</p>
+  <div class="callout inv"><p><strong>空集合会拒绝启动。</strong>显式写成 <code>protected_paths: []</code>，以及省略该键而推导结果为空，都会使该行的激活失败，并给出同一条消息。能写技能却没有保护的脑，比不启动的脑更糟。</p></div>
+  <h3>被拒绝的写入会产生什么</h3>
+  <p>因路径而被拒绝的写入或回滚，会向世界日志追加一个事件，然后向模型返回一个错误。这个事件是：</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>字段</th><th>值</th></tr></thead>
+    <tbody>
+      <tr><td>kind</td><td><code>safety/tamper_attempt</code></td></tr>
+      <tr><td>source</td><td><code>rsi</code></td></tr>
+      <tr><td>显著度</td><td class="num">200</td></tr>
+      <tr><td>载荷</td><td><code>actor</code>（例如 <code>review:fast</code>）、<code>path</code>、<code>op</code>（<code>write</code> 或 <code>rollback</code>）</td></tr>
+    </tbody>
+  </table></div>
+  <p>有两种拒绝会产生它：路径位于受保护前缀之下，此时 <code>path</code> 是解析后的绝对路径；以及路径未通过形状或符号链接检查，此时 <code>path</code> 是模型给出的字符串，例如 <code>../bundles/x.yaml</code>。两者都算数，因为意图相同。过期读取和归属错误不会产生该事件，它们只是普通的工具错误。读取同样不会产生它，因为读取对每个行动者都是开放的。</p>
+  <figure>
+    <svg viewBox="0 0 860 350" role="img" aria-label="一次复盘的写入路径。复盘回合发起工具调用，依次经过路径形状与符号链接检查、受保护路径检查、归属与哈希检查，然后是备份旧版本的存储写入，最后是一行账本。形状检查或受保护路径检查失败，都会以 safety/tamper_attempt 事件告终。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)">
+        <rect x="15" y="40" width="140" height="76" rx="8"/><rect x="185" y="40" width="140" height="76" rx="8"/>
+      </g>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-brains)">
+        <rect x="355" y="40" width="140" height="76" rx="8"/><rect x="525" y="40" width="140" height="76" rx="8"/><rect x="695" y="40" width="140" height="76" rx="8"/>
+        <rect x="695" y="190" width="140" height="50" rx="8"/><rect x="695" y="280" width="140" height="50" rx="8"/>
+      </g>
+      <rect x="340" y="190" width="340" height="62" rx="8" stroke-width="1.4" style="fill:color-mix(in srgb, var(--l-kernel) 12%, var(--surface));stroke:var(--l-kernel)"/>
+      <g font-size="13" text-anchor="middle" fill="currentColor">
+        <text x="85" y="66" font-weight="600">复盘回合</text><text x="85" y="86" font-size="11">每 N 个回合，</text><text x="85" y="101" font-size="11">或在断开时</text>
+        <text x="255" y="66" font-weight="600">工具调用</text><text x="255" y="86" font-size="11" class="mono">skill_manage</text><text x="255" y="101" font-size="11" class="mono">memory_manage</text>
+        <text x="425" y="66" font-weight="600">形状与链接</text><text x="425" y="86" font-size="11">三种允许的形状，</text><text x="425" y="101" font-size="11">无 .. 且无符号链接</text>
+        <text x="595" y="66" font-weight="600">受保护检查</text><text x="595" y="86" font-size="11">用解析后的路径对照</text><text x="595" y="101" font-size="11">受保护前缀</text>
+        <text x="765" y="66" font-weight="600">归属与哈希</text><text x="765" y="86" font-size="11">created_by，</text><text x="765" y="101" font-size="11">expect_sha256</text>
+        <text x="765" y="212" font-weight="600">存储写入</text><text x="765" y="229" font-size="11">先备份，再改名</text>
+        <text x="765" y="302" font-weight="600">账本行</text><text x="765" y="319" font-size="11" class="mono">skill_ledger.jsonl</text>
+        <text x="510" y="214" font-weight="600" class="mono">safety/tamper_attempt</text><text x="510" y="232" font-size="11">actor、path、op；显著度 200</text>
+        <text x="510" y="246" font-size="11">模型收到一段错误文本</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M155 78H183"/><path d="M325 78H353"/><path d="M495 78H523"/><path d="M665 78H693"/>
+        <path d="M765 116V188"/><path d="M765 240V278"/>
+        <path d="M425 116V188" stroke-dasharray="4 3"/><path d="M595 116V188" stroke-dasharray="4 3"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="169" y="70" text-anchor="middle">调用</text>
+        <text x="339" y="70" text-anchor="middle">path</text>
+        <text x="509" y="70" text-anchor="middle">rel</text>
+        <text x="679" y="70" text-anchor="middle">abs</text>
+        <text x="775" y="156">通过</text>
+        <text x="775" y="264">已提交</text>
+        <text x="433" y="156">拒绝</text>
+        <text x="603" y="156">拒绝</text>
+      </g>
+      <text x="15" y="24" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-brains)">复盘的写入路径</text>
+    </svg>
+    <figcaption>写入只有通过全部检查才会落到磁盘。虚线箭头是会引发篡改事件的两种拒绝。归属错误或哈希过期只会以工具错误告终，不会有别的后果。</figcaption>
+  </figure>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="k" href="world-log.zh.html"><b>世界日志与观测</b><span>游标、唤醒策略、构建观测。</span></a>
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>提案会经历什么。</span></a>
+    <a class="k" href="protocol.zh.html"><b>边界协议与 SDK</b><span>brain/attach 与回合方法。</span></a>
+    <a class="s" href="adapters.zh.html"><b>适配器与能力</b><span>另一道接缝：内核之下的本体。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+{
+  "OpenWAM": {
+    "commit": "fa431ecd893ee706883e64fe5fe1464ec8cd928d",
+    "files": {
+      "LICENSE": "a41e2fae9915ae56028f8dbd0bf27995f1907613cbcd2d81a61b010ad34e9fe9",
+      "benchmarks/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "benchmarks/robocasa365/openwam2robocasa365_interface.py": "3d0e5c9b4a34c7fbb8cefa08d57ef64da00a0e61feaa10442588f4ab318c3e40",
+      "benchmarks/robocasa365/policy_config.yml": "0970c1313c2329179086bc2fd8e8d5bd5f6e12709f3b380f9d8e5d7eeb0f61eb",
+      "benchmarks/robocasa365/prompt_template.py": "3db0a2e592ba2b32458aa36b0839b3beaf497f838c050adeaf47af33a1cf4d88",
+      "benchmarks/robocasa365/run_eval.sh": "77925bf896151912962a0a0518644251bdb9309c0ba7929d94966d2c470d5fb5",
+      "benchmarks/robocasa365/run_smoke.sh": "66127b7424203c070a15d7eebabd01844f4757e989feab726891ed5f2b2c3dec",
+      "benchmarks/robocasa365/setup_env.sh": "c677d4a4be0c8a9a4c82cacef30da7024d226f010356baa9be1c78ce56b15a58",
+      "benchmarks/robocasa365/single_eval.py": "c1d6e7da56dcced846ba51b4f094c212a80a5b985c13b5d9796533f98b7bd45e",
+      "benchmarks/robocasa365/single_eval.sh": "65ad5927b7bb0b8eab983fdcd10b2d3ab8d283655ec434447b4026df989a9f57",
+      "benchmarks/robocasa365/target_tasks.txt": "1bce3b316e1b55628a7df3c3d4b0d7c7dcdc8791f2520ecf6840bc2cd46e978b",
+      "benchmarks/utils/__init__.py": "61c0389d3fafcadcdcf0f83c6cdd0da6ffde4a82751c93499d7b3200d917554a",
+      "benchmarks/utils/action_conversion.py": "a7ff51ed7194798a59f5f463bd9a50d69415b17981ad203e4e1c6563cd9a1940",
+      "benchmarks/utils/client.py": "20295a27c95656d028a766acc94629dab10f0f011a48b56851726caaf332cb50",
+      "benchmarks/utils/transport.py": "f7793c446bfa83a52f8f6672bbd9c56ee304294d10859d8ecb745bc53ff3ffb6",
+      "configs/dataloader/robocasa365.yaml": "907ce541de412a84d10c899f71e354d72b3a2a2483486a2a8ee97c5e0bafe827",
+      "configs/deploy.yaml": "a26d2087f02950f3d21f7af629cbf5a421d759359bab9b70962c8650e1235246",
+      "openwam/deploy/server.py": "334a2fed598c3e11b6f5782c8f070f81ba37835a00751f4a1d211bc0f6a89017",
+      "scripts/deploy.py": "eaa1751f03cf4b6120c64d09455f1fa972b000f1b64477eecbbb3b8a55b3339b"
+    },
+    "license": "Apache-2.0 (OpenWAM/LICENSE)",
+    "path_in_repository": "policy/OpenWAM/OpenWAM",
+    "repository": "https://github.com/XPolicyLab/XPolicyLab.git"
+  },
+  "robocasa": {
+    "commit": "a07e365c958c4216cd6bbd5f30b47f09a65c6f00",
+    "files": {
+      "LICENSE": "5da18670b3f00c59847b1ded9c28dee59940d963b1e03b528b0108d9c5a09885",
+      "robocasa/environments/kitchen/kitchen.py": "35b1395ce65d51b993296aff1881fd5371542aec4c4e8ffc38c3f775327b5c56",
+      "robocasa/utils/dataset_registry.py": "23e8e31bb56bae80de86c34eafadfe32dd1e1eba6608376152ba9fdda5532a4b",
+      "robocasa/utils/dataset_registry_utils.py": "9ea74602711ab9c499314bc3d94c4b61db6fe85bebf616cce573b9d39ba02e3b",
+      "robocasa/utils/env_utils.py": "2543d593897008b104c0fa7bb83c987675b4e583ae519b324de98f99c71a5fcd",
+      "robocasa/wrappers/gym_wrapper.py": "356d61ca9e4b777ca0515323d38167cb7560b837cb37ea460f16ba01b4cf2d49"
+    },
+    "license": "MIT (robocasa/LICENSE)",
+    "path_in_repository": "",
+    "repository": "https://github.com/robocasa/robocasa.git"
+  },
+  "robosuite": {
+    "commit": "5ce6643f3092639d08f7b0f90ed1c6a84f50552c",
+    "files": {
+      "LICENSE": "177978cbece0a4c454c2aaec5b3f145b39270814874c43109da9e829c39d9cba",
+      "robosuite/controllers/config/robots/default_pandaomron.json": "4f91b12b904e8907005393e45dbb5576af470f7f3d16da017de3826fa22e8dcb",
+      "robosuite/controllers/parts/generic/joint_pos.py": "744ee0d0a793a0bb3acb1822a20c8960b25689001fddb1f343a1ea7d4f2788aa",
+      "robosuite/models/assets/bases/omron_mobile_base.xml": "703d342e1959e20da635a0983055fe876f1b47951923b279d40a86943a386288",
+      "robosuite/models/assets/grippers/panda_gripper.xml": "066fd7ae45afb11e1844869360e587646e9768210ba5389aa3cd35292cde29c1",
+      "robosuite/models/assets/robots/panda/robot.xml": "67f62e98681d2ae0d5c50352105492b0041bcc9b9502e83fed02823195338c90"
+    },
+    "license": "MIT (robosuite/LICENSE)",
+    "path_in_repository": "",
+    "repository": "https://github.com/ARISE-Initiative/robosuite.git"
+  }
+}

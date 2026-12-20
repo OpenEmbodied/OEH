@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>世界日志与观测</title>
+<meta name="claude:search" content="OpenEmbodied Harness 内核的数据面：从传感器帧到脑所看到的内容。涵盖帧存储及其共享内存通道、世界事件与落盘的世界日志、会话日志、状态注册表与机器人状态机、提炼器、预测器槽位、每个脑的游标、唤醒策略，以及观测的构建方式。属于 OEH Atlas 文档。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="world-log.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="control">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>治理</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="world-log.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">治理 &#183; 记录</span>
+  <h1>世界日志与观测</h1>
+  <p class="lede">内核把原始传感器采样流变成一份简短、有序的变化记录，并且只把脑（brain）还没看过的部分交给它。帧只保留很短的时间，提炼器把帧归约为状态和事件，世界日志保存事件，每个脑的游标和唤醒策略决定何时唤醒它、给它看什么。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-kernel/src/</code><code>crates/oeh-proto/src/event.rs</code><code>crates/oeh-proto/src/frame.rs</code><code>crates/oeh-distill/src/</code><code>crates/oeh-predict/src/</code><code>crates/oeh-rpc/src/frames.rs</code><code>wake/</code></div>
+
+  <h2>从帧到观测</h2>
+  <p>数据面里流动着两类记录。<em>帧</em>是某个流的一次高频采样。<em>事件</em>是世界日志中的一条记录。原始帧从不进入日志：依赖某一帧的事件只携带对它的引用（<code>FrameRef</code>：流 id、帧序号、内核时间）。</p>
+  <figure>
+    <svg viewBox="0 0 880 400" role="img" aria-label="帧从传感器插件经共享内存通道进入帧存储，再交给提炼器。提炼器把状态写入状态注册表，把事件写入世界日志。世界日志供给每个脑的游标和唤醒策略；策略和状态注册表供给观测构建器，由它把观测交给脑。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-surfaces) 12%, var(--surface));stroke:var(--l-surfaces)">
+        <rect x="20" y="40" width="140" height="50" rx="8"/>
+      </g>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-kernel)">
+        <rect x="220" y="40" width="160" height="50" rx="8"/><rect x="440" y="40" width="140" height="50" rx="8"/>
+        <rect x="640" y="40" width="220" height="50" rx="8"/>
+        <rect x="610" y="170" width="130" height="50" rx="8"/><rect x="770" y="170" width="100" height="50" rx="8"/>
+        <rect x="580" y="300" width="280" height="60" rx="8"/><rect x="260" y="300" width="180" height="60" rx="8"/>
+      </g>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)">
+        <rect x="20" y="300" width="160" height="60" rx="8"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="90" y="62" font-weight="600">传感器插件</text><text x="90" y="79" font-size="11">独立进程</text>
+        <text x="300" y="62" font-weight="600">共享内存</text><text x="300" y="79" font-size="11">iceoryx2 通道</text>
+        <text x="510" y="62" font-weight="600">帧存储</text><text x="510" y="79" font-size="11">每个流一个环</text>
+        <text x="750" y="62" font-weight="600">提炼器</text><text x="750" y="79" font-size="11">把帧提炼为状态和事件</text>
+        <text x="675" y="192" font-weight="600">状态注册表</text><text x="675" y="209" font-size="11">每个键的最新值</text>
+        <text x="820" y="192" font-weight="600">世界日志</text><text x="820" y="209" font-size="11">有序事件</text>
+        <text x="720" y="326" font-weight="600">游标 + 唤醒策略</text><text x="720" y="344" font-size="11">忽略、累积、唤醒、引导、打断</text>
+        <text x="350" y="326" font-weight="600">观测</text><text x="350" y="344" font-size="11">事件、状态、唤醒原因</text>
+        <text x="100" y="326" font-weight="600">脑</text><text x="100" y="344" font-size="11">每个游标一个</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M160 65H218"/><path d="M380 65H438"/><path d="M580 65H638"/>
+        <path d="M675 90V168"/><path d="M820 90V168"/>
+        <path d="M820 220V298"/>
+        <path d="M610 195H350V298"/>
+        <path d="M580 330H442"/><path d="M260 330H182"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="189" y="57" text-anchor="middle">字节</text>
+        <text x="409" y="57" text-anchor="middle">写入</text>
+        <text x="609" y="57" text-anchor="middle">推入</text>
+        <text x="683" y="135">set_many</text>
+        <text x="828" y="135">append</text>
+        <text x="818" y="262" text-anchor="end">游标之后的事件</text>
+        <text x="480" y="187" text-anchor="middle">状态快照</text>
+        <text x="511" y="322" text-anchor="middle">唤醒原因</text>
+        <text x="221" y="322" text-anchor="middle">回合</text>
+      </g>
+      <text x="440" y="392" font-size="12" text-anchor="middle" fill="currentColor">插件也可以用 event/emit 直接写入事件。游标只在构建观测时才会前移。</text>
+    </svg>
+    <figcaption>一个脑的数据面。传感器流在顶部，提炼出的事实向下进入状态注册表和世界日志，脑的游标和唤醒策略决定何时构建底部的观测。</figcaption>
+  </figure>
+
+  <h2>帧存储</h2>
+  <p><code>FrameStore</code> (<code>crates/oeh-kernel/src/frame_store.rs</code>) 保存每个流的一小段历史。插件用 <code>StreamSpec</code> 声明一个流：流 id、schema 名称、<code>nominal_hz</code>，以及 <code>small</code> 或 <code>large</code> 档位。存储为每个流保留一个环形缓冲区，另有一个单独的寄存器存放最新帧。</p>
+  <ul>
+    <li><strong>容量。</strong> <code>ceil(nominal_hz &times; window_s)</code>，并限制在 8 到 65,536 帧之间。<code>window_s</code> 是 <code>frame-store</code> 插件的设置，默认 2.0 s，所以 500 Hz 的流保存 1,000 帧。设置上限（<code>MAX_RING_FRAMES</code>）是因为 <code>nominal_hz</code> 由插件声明，并非实测。<code>NaN</code> 会落在下限。</li>
+    <li><strong>写入。</strong>每一帧都会得到一个按流计数、从 1 开始的 <code>frame_seq</code>，以及在存储的锁内从内核时钟读取的 <code>t_kernel</code>，所以序号更大的帧时间一定不会更早。环满时丢弃最旧的帧，最新帧寄存器不受影响。帧还可以带一个可选的 <code>t_source</code>。</li>
+    <li><strong>查找。</strong><code>latest(stream)</code> 返回最新的帧。<code>get(FrameRef)</code> 按序号在环中查找帧，帧被挤出后返回空。</li>
+    <li><strong>订阅者。</strong>用 <code>subscribe</code> 注册的回调在写入该帧的线程上同步执行，所以必须有时间上限，也不能阻塞。订阅可以在流存在之前建立，流注册时再挂上。</li>
+    <li><strong>重新注册。</strong>注销流会丢弃它的环，但记住最后的 <code>frame_seq</code>。再次注册时从该序号继续，所以旧的 <code>FrameRef</code> 不会和新帧冲突。</li>
+  </ul>
+  <h3>帧数据如何传输</h3>
+  <p>帧不经过 JSON-RPC。边界协议只在 <code>plugin/register</code> 或 <code>stream/subscribe</code> 的结果里给出通道名。数据本身走名为 <code>oeh/&lt;run_tag&gt;/&lt;stream_id&gt;</code> 的 iceoryx2 共享内存服务，另有一个加 <code>/ev</code> 后缀命名的配套事件服务。<code>crates/oeh-rpc/src/frames.rs</code> 负责两个方向。</p>
+  <ul>
+    <li><strong>入向。</strong>对远程插件发布的流，内核启动一个线程，每 5 ms 轮询一次通道，空闲时退避到 50 ms，并对每个采样调用 <code>FrameStore::ingest</code>。从存储往下，这样的帧与进程内驱动产生的帧没有区别。</li>
+    <li><strong>出向。</strong>对本地产生、外部进程想要的流，内核订阅存储，把帧放进容量为 64 的有界队列再发布。队列满时丢帧并计数，内核对每个流每秒最多写一条 <code>health/frame_egress_drop</code> 事件。</li>
+    <li><strong>每个流只有一个方向。</strong>有远程发布者的流不会再建出向通道，否则内核自己的输出会回流进它的入向。</li>
+    <li><strong>限制。</strong>单帧字节上限由 <code>frames.max_bytes</code> 设置决定；超过上限的出向帧在入队前就被丢弃。</li>
+  </ul>
+
+  <h2>世界事件与世界日志</h2>
+  <p>A <code>WorldEvent</code> (<code>crates/oeh-proto/src/event.rs</code>) 包含 <code>seq</code>、<code>t_kernel</code>、<code>kind</code>、<code>source</code>、可选的 <code>frame_refs</code>、取值 0 到 255 的 <code>salience</code>（显著度）、可选的 <code>collapse_key</code> 和 <code>trace_id</code>、JSON 格式的 <code>payload</code>，以及默认为 true 的 <code>required</code> 标志。生产者构造的 <code>EventDraft</code> 不带 <code>seq</code> 和 <code>t_kernel</code>，由 <code>WorldLog::append</code> 统一分配：序号从 1 开始连续，时间在日志的锁内从内核时钟读取，所以两者的顺序始终一致。经过边界时，<code>event/emit</code> 无论调用方传什么，都把来源设为 <code>rpc:&lt;connection name&gt;</code>，未给出显著度时取 100。</p>
+  <h3>类型前缀</h3>
+  <p>类型的形式是 <code>&lt;prefix&gt;/&lt;name&gt;</code>。<code>EventKind::new</code> 拒绝 <code>EVENT_PREFIXES</code> 之外的任何前缀，该列表共有八项。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>前缀</th><th>这一族记录什么</th><th>代码中的示例</th></tr></thead>
+    <tbody>
+      <tr><td><code>obs/</code></td><td>世界的样子：提炼器和感知插件观测到的事实。</td><td><code>obs/person</code>, <code>obs/obstacle</code>, <code>obs/surprise</code></td></tr>
+      <tr><td><code>act/</code></td><td>一次提案从提出到出结果的全程记账，由准入写入。</td><td><code>act/proposed</code>, <code>act/refused</code>, <code>act/result</code></td></tr>
+      <tr><td><code>safety/</code></td><td>急停、状态机转换、丢失的适配器、被拒绝的连接、篡改企图。</td><td><code>safety/estop</code>, <code>safety/fsm</code></td></tr>
+      <tr><td><code>health/</code></td><td>存活与丢失：流过期、丢帧、背压、提炼器错误。</td><td><code>health/stale</code>, <code>health/frame_egress_drop</code></td></tr>
+      <tr><td><code>brain/</code></td><td>脑的生命周期和脑之间的通信，由内核和脑写入。</td><td><code>brain/attach</code>, <code>brain/turn_start</code>, <code>brain/wake</code></td></tr>
+      <tr><td><code>plugin/</code></td><td>插件的纤程状态机。</td><td><code>plugin/state</code></td></tr>
+      <tr><td><code>capability/</code></td><td>能力表面本身的变化，例如适配器接管内置能力。</td><td><code>capability/overridden</code>, <code>capability/restored</code></td></tr>
+      <tr><td><code>patch/</code></td><td>内核代码不写这一族。代码中唯一的类型是 <code>patch/apply</code>，由客户端发出。</td><td><code>patch/apply</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>有些类型只属于内核。<code>event/emit</code> 拒绝所有 <code>act/</code> 和 <code>capability/</code> 类型，也拒绝 <code>safety/fsm</code>, <code>safety/tamper_attempt</code>, <code>safety/adapter_lost</code> and <code>safety/auth_refused</code>，因为其他子系统要依据它们做判定。<code>safety/estop</code> 仍然可写，因为外部急停按钮只是一个普通客户端。</p>
+  <h3>内存环与磁盘分段</h3>
+  <ul>
+    <li><strong>内存。</strong>日志在内存中保留最新的 <code>retain</code> 条事件，默认 4,096 条。<code>WorldLog::since(seq)</code> 返回某个序号之后的事件；请求回溯到最旧保留事件之前时返回 <code>CursorTooOld</code> 错误，读取方因此不会悄悄漏掉事件。</li>
+    <li><strong>磁盘。</strong>如果给 <code>world-log</code> 插件配置了 <code>dir</code>，每次启动都会写入新的 <code>run-&lt;boot time in ms&gt;/</code> 子目录，里面是 JSON-lines 分段，命名为 <code>seg-&lt;first seq, 12 digits&gt;.jsonl</code>。默认写满 64 MB 后开新分段（<code>segment_mb</code>）。分段文件总是新建，从不追加，目录权限为私有（模式 0700）。没有 <code>dir</code> 时，日志只在内存中。</li>
+    <li><strong>观察者。</strong><code>observe</code> 注册一个回调，在追加线程上、锁释放之后执行。提炼器和脑路由器使用它。</li>
+    <li><strong>写入失败。</strong>内存中的追加就是提交点。磁盘落盘失败时，事件仍然已提交并被送出，失败被计数（<code>sink_errors</code>）并记一条警告。追加本身不返回错误。</li>
+    <li><strong>读回。</strong><code>read_segments</code> 重建整次运行，并检查序号从 1 开始、没有缺口。无法解析的行，如果 <code>required</code> 标志为 false 就跳过，为 true 则报错。<code>read_segments_after</code> 为 <code>log/replay</code> 提供一页数据，按文件名跳过游标之前的整个分段，不检查连续性。未指定运行时，使用含有分段的最新运行目录。</li>
+  </ul>
+
+  <h2>会话日志</h2>
+  <p>会话日志与世界日志是分开的。世界日志是关于世界的一份共享记录；<code>SessionLog</code>（<code>session_log.rs</code>）则是每个已接入的脑一个文件，即 <code>&lt;brain_id&gt;.session.jsonl</code>，记录该脑看到了什么、做了什么。它位于世界日志运行目录下的 <code>sessions/</code> 中；世界日志没有目录时，位于 <code>./logs/sessions/run-&lt;ms&gt;</code> 下。</p>
+  <ul>
+    <li><strong>条目。</strong> <code>Attached</code>, <code>TurnStart</code>, <code>Observation</code>, <code>Steer</code>, <code>Interrupt</code>, <code>TurnEnd</code>, <code>Proposal</code>, <code>Outcome</code>, <code>Say</code>, <code>AskHuman</code>, <code>ModelOutput</code>, <code>ToolCall</code> and <code>ToolResult</code>. 每个观测条目都带有 <code>source_seq_range</code>，用来对应回世界日志。</li>
+    <li><strong>写入。</strong><code>record</code> 把一行序列化，经容量为 1,024 行的有界队列交给写线程，所以磁盘慢也不会拖住事件路由。队列满时，新行被丢弃并计数（<code>dropped()</code>）。保留下来的行顺序不变，但可能有缺口，因此读取方按 <code>call_id</code> 把工具调用和结果配对，对不上的视为缺失的行。</li>
+    <li><strong>刷盘。</strong>写线程每 16 行或空闲 50 ms 刷盘一次。关闭时，<code>Brains::flush_sessions</code> 在同一份共享时间预算内排空所有日志。</li>
+  </ul>
+
+  <h2>状态与机器人状态机</h2>
+  <p><code>StateRegistry</code> (<code>state.rs</code>) 保存每个命名事实的最新值。一个条目是一个 <code>StateEntry</code>：JSON 格式的 <code>value</code>、写入时的 <code>t_kernel</code>，以及写入它的 <code>source</code>。提炼器写入，观测构建和准入规则读取。<code>age_ns</code> 和 <code>snapshot_entries</code> 让读取方判断一个值有多旧。</p>
+  <p><code>set_many</code> 在同一把锁下用同一个时间戳写入多个键。相关的值需要这样：如果读取方在两次独立写入之间取快照，就会看到例如 <code>person_near</code> 已更新，而 <code>nearest_person_m</code> 仍是上一帧的值。</p>
+  <p><code>RobotFsm</code> (<code>fsm.rs</code>) 是一个有七个状态的安全状态机：<code>BOOT</code>、<code>STANDING</code>、<code>ENGAGED</code>、<code>ACTING</code>、<code>EMERGENCY_STOP</code>、<code>FAULT</code> 和 <code>RECOVERING</code>。合法的转换如下：</p>
+  <ul>
+    <li><code>BOOT</code> 到 <code>STANDING</code>；<code>STANDING</code> 到 <code>ENGAGED</code> 再到 <code>ACTING</code>，然后回到 <code>STANDING</code>；<code>ENGAGED</code> 可以直接回到 <code>STANDING</code>。</li>
+    <li>任何状态都可以转到 <code>FAULT</code>；除 <code>EMERGENCY_STOP</code> 外的任何状态都可以转到 <code>EMERGENCY_STOP</code>。</li>
+    <li><code>EMERGENCY_STOP</code> 或 <code>FAULT</code> 到 <code>RECOVERING</code>，再从 <code>RECOVERING</code> 到 <code>STANDING</code>。</li>
+  </ul>
+  <p><code>STANDING</code>、<code>ENGAGED</code> 和 <code>ACTING</code> 状态下允许运动。转换是原子的：它改变状态，写入注册表中的 <code>fsm</code> 键，并追加一条 <code>safety/fsm</code> 事件（显著度 230，合并键 <code>fsm</code>），带有旧状态、新状态和原因。非法转换返回错误，什么也不写。初始的 <code>BOOT</code> 会写寄存器，但不产生事件。</p>
+
+  <h2>提炼器</h2>
+  <p>提炼器是一种内核插件，把原始素材变成脑和规则使用的状态与事件。它订阅帧流、某类事件或定时器。它通过 <code>set_many</code> 写状态，并追加带显著度和合并键的事件。发出变化信号时，它在跳变沿触发，而不是每个采样都触发，所以日志不会被重复内容填满。<code>crates/oeh-distill</code> 共注册了十一个。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>插件 id</th><th>读取</th><th>产出</th></tr></thead>
+    <tbody>
+      <tr><td><code>distill-ground</code></td><td><code>obs/detections</code> 事件</td><td>状态 <code>nearest_person_m</code>, <code>nearest_obstacle_m</code>, <code>person_near</code>, <code>obstacle_near</code>, <code>clear_path</code>。标志翻转时产生事件 <code>obs/person</code>、<code>obs/obstacle</code>、<code>obs/clear_path</code>。默认阈值为 0.8 m 和 0.6 m，迟滞 0.1 m。</td></tr>
+      <tr><td><code>distill-watchdog</code></td><td>帧存储，按定时器（50 ms）</td><td>为每个配置的流写状态 <code>age_s.&lt;stream&gt;</code>、<code>fresh.&lt;stream&gt;</code>、<code>last_frame_t_kernel.&lt;stream&gt;</code>。流变为过期或恢复新鲜时产生 <code>health/stale</code> 事件。</td></tr>
+      <tr><td><code>distill-fsm</code></td><td><code>lowstate</code> 流、<code>health/stale</code></td><td>状态 <code>gravity_proj_z</code>、<code>rl_policy_active</code>。驱动 <code>BOOT</code> 到 <code>STANDING</code>；倾倒时进入 <code>EMERGENCY_STOP</code>；流过期时进入 <code>FAULT</code>，并负责从自己引发的 <code>FAULT</code> 中恢复。</td></tr>
+      <tr><td><code>distill-estop</code></td><td>一个标志文件，按定时器（50 ms）</td><td>状态 <code>estop</code>。标志每次变化时产生一条 <code>safety/estop</code> 事件。</td></tr>
+      <tr><td><code>distill-surprise</code></td><td>状态加预测器，按定时器（100 ms）</td><td>预测的障碍物距离或重力投影与实际值相差超过 0.3 时，产生 <code>obs/surprise</code> 事件。</td></tr>
+      <tr><td><code>distill-sim-ready</code></td><td><code>obs/sim_policy_ready</code> 事件</td><td>状态 <code>sim.benchmark</code>、<code>sim.episode_id</code>、<code>sim.observation_sha256</code>；仿真回合重置且其策略接入后，执行一次 <code>BOOT</code> 到 <code>STANDING</code> 的转换。</td></tr>
+      <tr><td><code>distill-arx-ledger</code>, <code>distill-hold</code>, <code>distill-budget</code>, <code>distill-native</code>, <code>distill-placement</code></td><td>来自 ARX-X5 操作路线的事件</td><td>每条机械臂的夹爪与保持状态，以及 <code>obs/grasp_empty</code>, <code>obs/hold_slip</code>, <code>health/native_budget</code>, <code>safety/native_terminal</code>, <code>obs/placement_verified</code> 和 <code>obs/placement_failed</code> 事件。在该路线上，<code>distill-arx-ledger</code> 还负责驱动 <code>BOOT</code> 到 <code>STANDING</code>。</td></tr>
+    </tbody>
+  </table></div>
+  <p>提炼器内部的解析失败以抽样的 <code>health/distiller_error</code> 事件上报，而不是每个坏采样报一次。提炼器遇到 schema 不对的流会直接忽略，所以安全状态机不会依据读错的字节行动。</p>
+
+  <h2>预测器槽位</h2>
+  <p><code>crates/oeh-predict</code> 定义了 <code>Predictor</code> trait：给定一个 <code>StateRef</code>（重力投影、最近障碍物和最近人员的距离、当前速度指令）、一组 <code>ActionStep</code> 速度段和一个预测时域，它返回预测状态，每个状态附带一个不确定度。这个槽位是名为 <code>predictor</code> 的服务；提炼器和规则读取它，不关心具体实现。自带的 <code>predict-kinematic</code> 按 0.1 s 一步，以匀速外推当前指令，并假定任何障碍物都在正前方，因此会高估风险。它拒绝计算超过 10,000 步。学习得到的模型通过同一个 trait 填入这个槽位。</p>
+
+  <h2>游标与唤醒策略</h2>
+  <p>脑接入到 <code>Brains</code>（<code>brains.rs</code>）。每个脑有一个 <code>BrainCursor</code>：记录已经给它看过的事件到哪个序号，另有两个数字用于唤醒预算。游标从脑接入时最后一条事件处开始，只在为该脑构建观测时才前移。脑还没看过的事件留在游标之后，所以下一次观测会包含它。</p>
+  <p><code>WakePolicy</code> 把事件类型映射到五个 <code>WakeAction</code> 值之一。它有一个 <code>default</code> 动作（未设置时为 <code>accumulate</code>）、一张 <code>rules</code> 表和一个 <code>budget</code>。事件对应的动作按顺序查找：先是完全匹配的类型，再是 <code>&lt;prefix&gt;/*</code>，最后是默认值。没有其他模式匹配。仓库在 <code>wake/</code> 中提供了策略：<code>fast.yaml</code>、<code>slow.yaml</code>，以及用于 ARX-X5 路线的 <code>arx.yaml</code>。快脑和慢脑只在策略上不同；例如 <code>fast.yaml</code> 对 <code>obs/surprise</code> 和 <code>act/refused</code> 执行引导，<code>slow.yaml</code> 对两者都执行唤醒。</p>
+  <ul>
+    <li><code>ignore</code> 和 <code>accumulate</code> 从不开启或改变回合。<code>ignore</code> 还会让事件不出现在观测中。</li>
+    <li>脑空闲时，<code>wake</code> 开启一个回合。</li>
+    <li><code>steer</code> 把一份新的观测推入已在运行的回合。</li>
+    <li><code>interrupt</code> 结束正在运行的回合并开启新的一个。</li>
+  </ul>
+  <p>每个动作的效果取决于脑当时的状态：</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>动作</th><th>脑空闲</th><th>回合运行中</th><th>是否计入预算</th></tr></thead>
+    <tbody>
+      <tr><td><code>ignore</code></td><td>无动作；事件不进入观测</td><td>同左</td><td>否</td></tr>
+      <tr><td><code>accumulate</code></td><td>无动作；事件留在游标之后等待</td><td>同左</td><td>否</td></tr>
+      <tr><td><code>wake</code></td><td>立即开启一个回合</td><td>先锁存；当前回合结束时再开启新回合，除非游标已经越过该事件</td><td>是，两种情况都计入</td></tr>
+      <tr><td><code>steer</code></td><td>等同于 wake：开启一个回合</td><td>把一份观测送入正在运行的回合</td><td>仅在开启回合时计入</td></tr>
+      <tr><td><code>interrupt</code></td><td>开启一个回合</td><td>调用脑的 interrupt，把该回合以 <code>interrupted</code> 关闭，再开启新回合</td><td>从不受限，但新回合会被计数</td></tr>
+    </tbody>
+  </table></div>
+  <h3>预算</h3>
+  <p>预算限制脑开启回合的频率。默认值是 <code>max_consecutive_wakes: 3</code> 和 <code>min_interval_ms: 500</code>。只有连续唤醒次数未达上限、且距上一次已过最小间隔时，才能开启回合。回合结束且间隔已过时，连续计数清零。被预算挡下的事件按 <code>accumulate</code> 处理：它留在日志中，游标不动，内核对每个事件追加一条 <code>brain/wake</code>，其中 <code>suppressed: true</code>。自带的策略把间隔设为 500 ms（<code>fast.yaml</code>）、5,000 ms 且最多两次唤醒（<code>slow.yaml</code>）和 1,000 ms（<code>arx.yaml</code>）。</p>
+  <h3>定向命令与环路防护</h3>
+  <ul>
+    <li><code>Brains::steer</code>, <code>interrupt</code> and <code>inject</code> 写入 <code>brain/steer</code>、<code>brain/interrupt</code> 和 <code>brain/inject</code> 事件，来源为 <code>brains</code>。这些事件跳过策略和预算，直接送给指定的脑。来自其他来源、类型相同的事件按普通事件处理，所以客户端无法伪造。inject 的文本上限为 4,096 字节。</li>
+    <li>内核记账事件（<code>brain/attach</code>、<code>cursor</code>、<code>detach</code>、<code>turn_start</code>、<code>turn_end</code>、<code>wake</code>）从不路由给任何脑。脑自己发出的、指向自身 id 的 <code>brain/*</code> 事件从不唤醒它自己。</li>
+    <li>如果脑的游标落到内存环之外，它会被移到保留窗口的起点，并由一条 <code>brain/cursor</code> 事件记录下有事件被错过，其中 <code>reset: true</code>。</li>
+  </ul>
+
+  <h2>构建观测</h2>
+  <p><code>build_observation</code> (<code>observation.rs</code>) 把游标之后的事件连同状态注册表的快照折叠成一个 <code>Observation</code>。默认预算是 32 条事件和 8,192 字节，由 <code>observation</code> 设置（属于 <code>brains</code> 插件）决定。</p>
+  <ol class="steps">
+    <li><div><strong>过滤。</strong>策略把类型映射为 <code>ignore</code> 的事件被丢弃，除非它们是发给这个脑的。</div></li>
+    <li><div><strong>按键合并。</strong><code>collapse_key</code> 相同的事件（没有该键时按类型相同）合并成一个 <code>CollapsedEvent</code>：保留首尾两个 payload、首尾两个序号、一个计数、最高显著度，以及首尾两条事件的帧引用。</div></li>
+    <li><div><strong>排序。</strong>先按显著度从高到低，再按序号从新到旧。</div></li>
+    <li><div><strong>限制条数。</strong>截断到事件数上限。唤醒脑的那条事件始终保留：如果它落在截断线之外，就替换最后一个位置。</div></li>
+    <li><div><strong>限制字节数。</strong>只要序列化后的观测超过字节上限，就从尾部移除事件，跳过唤醒事件。如果只剩一条事件仍然过大，状态表会被替换为 <code>{"_elided": true, "keys": n}</code>，脑据此可以知道状态被省略了。</div></li>
+  </ol>
+  <p>结果包含 <code>t_kernel</code>、<code>wake_reason</code>（类型、序号、动作）、<code>state</code> 表、合并后的事件、<code>source_seq_range</code>（输入的首尾序号），以及 <code>truncated</code>，即被移除的合并事件数。有了这个范围，就能从世界日志重建这份观测。构建完成后，游标前移到该范围的末尾。观测同时写入脑的会话日志：新回合记为 <code>Observation</code>，引导记为 <code>Steer</code>。</p>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="k" href="kernel.zh.html"><b>内核装配</b><span>插件、纤程与主循环。</span></a>
+    <a class="b" href="brains.zh.html"><b>脑的契约与原生循环</b><span>接收观测的一方。</span></a>
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>act/ 事件的来源。</span></a>
+    <a class="s" href="protocol.zh.html"><b>边界协议与 SDK</b><span>event/emit、log/replay 和流通道。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

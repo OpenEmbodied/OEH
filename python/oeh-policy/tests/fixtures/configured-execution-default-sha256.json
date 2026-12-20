@@ -1,0 +1,90 @@
+{
+  "scope": "prechange actual initial_prompt,correction_steps4,default spatial limits, no provider calls",
+  "packaged_skill_sha256": "8c5a45cd5cd0011a700cc694df9d25be42d4a5f4247a85c91c7d13ee158e0803",
+  "cases": [
+    {
+      "mode": "review",
+      "bounded": false,
+      "budget": false,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review",
+      "bounded": false,
+      "budget": true,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review",
+      "bounded": true,
+      "budget": false,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review",
+      "bounded": true,
+      "budget": true,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": false,
+      "budget": false,
+      "sha256": "d35b4ebad95f33249ccbbfed2df3ecc165753dbc2ee517692661f1a3fc0fa38b",
+      "utf8_bytes": 27498
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": false,
+      "budget": true,
+      "sha256": "d35b4ebad95f33249ccbbfed2df3ecc165753dbc2ee517692661f1a3fc0fa38b",
+      "utf8_bytes": 27498
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": true,
+      "budget": false,
+      "sha256": "a08a6506c769ad4631c65009708783f3767b672a1f29279485a49226cbea32bf",
+      "utf8_bytes": 19812
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": true,
+      "budget": true,
+      "sha256": "d35b4ebad95f33249ccbbfed2df3ecc165753dbc2ee517692661f1a3fc0fa38b",
+      "utf8_bytes": 27498
+    },
+    {
+      "mode": "planner",
+      "bounded": false,
+      "budget": false,
+      "sha256": "8df4184f26ca3266871b359ed00ba733546d657e8f9af7f2a6017b71e85f069f",
+      "utf8_bytes": 28716
+    },
+    {
+      "mode": "planner",
+      "bounded": false,
+      "budget": true,
+      "sha256": "8df4184f26ca3266871b359ed00ba733546d657e8f9af7f2a6017b71e85f069f",
+      "utf8_bytes": 28716
+    },
+    {
+      "mode": "planner",
+      "bounded": true,
+      "budget": false,
+      "sha256": "8df4184f26ca3266871b359ed00ba733546d657e8f9af7f2a6017b71e85f069f",
+      "utf8_bytes": 28716
+    },
+    {
+      "mode": "planner",
+      "bounded": true,
+      "budget": true,
+      "sha256": "8df4184f26ca3266871b359ed00ba733546d657e8f9af7f2a6017b71e85f069f",
+      "utf8_bytes": 28716
+    }
+  ]
+}

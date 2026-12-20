@@ -1,0 +1,72 @@
+{
+  "OpenWAM": {
+    "commit": "fa431ecd893ee706883e64fe5fe1464ec8cd928d",
+    "files": {
+      "LICENSE": "a41e2fae9915ae56028f8dbd0bf27995f1907613cbcd2d81a61b010ad34e9fe9",
+      "benchmarks/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "benchmarks/robocasa_gr1/README.md": "d40f3b206dd62f3ae09e0393f8ab59a53106aabae566063a416d6c2441dcc0d4",
+      "benchmarks/robocasa_gr1/openwam2robocasa_gr1_interface.py": "6b6d5ad604fa6e224c27dda1f1e85d7bd555227181a719e22f2d028b90f12bfe",
+      "benchmarks/robocasa_gr1/policy_config.yml": "9d2425d7823c20f6c0e384266042bf962a4e3418f1c50601a47576c1ac1ce604",
+      "benchmarks/robocasa_gr1/single_eval.py": "446b5ac90a46329da65ea1b312ad8011686530622abbd9d9e7718c771ce63006",
+      "benchmarks/robocasa_gr1/single_eval.sh": "550a630d9676c738d134038cffa31e99975332c65f01f86dee1ceb6786cc5cd0",
+      "benchmarks/robocasa_gr1/smoke_robocasa_gr1.py": "d52842660a2e1247cfdfcce9a7116774b19ca8a54e9cf2877f5a5b099bdf6efa",
+      "benchmarks/utils/__init__.py": "61c0389d3fafcadcdcf0f83c6cdd0da6ffde4a82751c93499d7b3200d917554a",
+      "benchmarks/utils/action_conversion.py": "a7ff51ed7194798a59f5f463bd9a50d69415b17981ad203e4e1c6563cd9a1940",
+      "benchmarks/utils/client.py": "20295a27c95656d028a766acc94629dab10f0f011a48b56851726caaf332cb50",
+      "benchmarks/utils/transport.py": "f7793c446bfa83a52f8f6672bbd9c56ee304294d10859d8ecb745bc53ff3ffb6",
+      "configs/dataloader/robocasa_gr1.yaml": "db98df28b91d0db98e6249b42118fb3d76d729824fbe97263410230106821621",
+      "configs/deploy.yaml": "a26d2087f02950f3d21f7af629cbf5a421d759359bab9b70962c8650e1235246",
+      "openwam/__init__.py": "d3fa616d27e418da41c0f6433cf2b32282bf4af5fac4087284288b2a813b0c30",
+      "openwam/dataloader/utils/__init__.py": "aba6e7d1eedee2228c4c0c9669836665b56cf642b05ff527dca35d9c8af8fb67",
+      "openwam/dataloader/utils/gr1_kinematics.py": "862a013ae88f095d94fb5fb5c641a6b375999c111786cd64ec7a250dbd90e2d2",
+      "openwam/deploy/executors/sync_executor.py": "0a170b7d1bd978fcab4a993893cb1fa1153b81343600f10ddd36a72afff1aed2",
+      "openwam/deploy/server.py": "334a2fed598c3e11b6f5782c8f070f81ba37835a00751f4a1d211bc0f6a89017",
+      "scripts/deploy.py": "eaa1751f03cf4b6120c64d09455f1fa972b000f1b64477eecbbb3b8a55b3339b",
+      "scripts/deploy.sh": "5809aad484c10aba774ace53c451742d2e0a106dc55b04fd5f41c75bac0ebdc2"
+    },
+    "license": "Apache-2.0 (OpenWAM/LICENSE)",
+    "path_in_repository": "policy/OpenWAM/OpenWAM",
+    "repository": "https://github.com/XPolicyLab/XPolicyLab.git"
+  },
+  "robocasa-gr1-tabletop-tasks": {
+    "commit": "4840e671596f93ca03651524b9f72ffb1aadfeff",
+    "files": {
+      "LICENSE": "a832faef6a872bf805dfea10e064610e244b84ec31036be7c04f00696072f823",
+      "README.md": "56b48f9e70369ab7c28e4786066d7b313d53ef71b2e19b4f70fcba3b173c0331",
+      "robocasa/__init__.py": "5730ee4161bcf6ca8e0339792c0e81af587a0735526206773c544d5c4cc47e6c",
+      "robocasa/environments/tabletop/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "robocasa/environments/tabletop/tabletop.py": "028e168561bb6a2b3b49c6c6fba12d33c009ef8e9c1dfd5eb64913866a9218c2",
+      "robocasa/environments/tabletop/tabletop_24dc.py": "fc50ff3b685d87bf62f073d7b4f64d47d7785b69f487099c2169572fafc3b3fc",
+      "robocasa/models/robots/__init__.py": "5d6a03dbec5d6de10a6cf947ac0693e16d01c0c6507a77164eeb39712f1e0c60",
+      "robocasa/models/robots/manipulators/gr1_robot.py": "d4eb4272d532fc0e941dcef4939b13684cb56e047f66e26667bc5f92610f5e62",
+      "robocasa/utils/gym_utils/__init__.py": "ecca715bb483f890206d3b25579896fd358b886c141f2e1a8be61da376b2ae57",
+      "robocasa/utils/gym_utils/gymnasium_basic.py": "637707002866e3432555ab13db744970780be757c1f26f09454ad5899d2f0bea",
+      "robocasa/utils/gym_utils/gymnasium_groot.py": "b5b0dedaf051dff21e85e72635150cc8e5c9fcd6c203d8260a1bc9f76a687e5f"
+    },
+    "license": "MIT (robocasa-gr1-tabletop-tasks/LICENSE)",
+    "path_in_repository": "",
+    "repository": "https://github.com/robocasa/robocasa-gr1-tabletop-tasks.git"
+  },
+  "robosuite": {
+    "commit": "51cc01785bab80ffeed20da15e67d7dd4140e76a",
+    "files": {
+      "LICENSE": "177978cbece0a4c454c2aaec5b3f145b39270814874c43109da9e829c39d9cba",
+      "robosuite/__init__.py": "2b5f31317604f60b731695dc9ce5307e635c5170c5e4bd1ef55377e63196f27d",
+      "robosuite/environments/base.py": "d28f5c6cd07d23a650f585c3aa2b17122b2abc234c4f327619eca6de0d5fcecc",
+      "robosuite/models/assets/grippers/fourier_left_hand.xml": "01cf4dc513054358707f189b3eb4c12ef1bbedb2aae179622084a9875c91d32b",
+      "robosuite/models/assets/grippers/fourier_right_hand.xml": "0ac8b3a858a9f35a1347c20b880d8b21fee1e18bd69204e4dcf9728b8a03fc83",
+      "robosuite/models/assets/robots/gr1/robot.xml": "c2806641a8e41f10d1daba7b56e2409da37496720deb5a27420b6195bc8fc60d",
+      "robosuite/models/grippers/fourier_hands.py": "89af194366d8c26c6d149c1fbfe93a1c0d3e9ae5fcea47ce3b26194e5bba7be6",
+      "robosuite/models/grippers/gripper_model.py": "b4582d448add9f4726a343a257fa32932465360b2bbc0362665846828a1356cb",
+      "robosuite/models/robots/manipulators/gr1_robot.py": "6a029108f3083c522192dcbcfa49735e306030d14117347aa12b591dd8ffa8c7",
+      "robosuite/models/robots/manipulators/manipulator_model.py": "96707f46c1869353a17a9e79f4f235bba4f55283bc7e8ce53d8696f0aba21c36",
+      "robosuite/robots/legged_robot.py": "22d7d23fa875c5c74470078e43b90664b9003a981a50c941813124dd31187e8b",
+      "robosuite/robots/mobile_robot.py": "ccadc1d694fef1af2a20f5b4fe488e8f02f5dd433c8088fd55f3b817ba2a3cc8",
+      "robosuite/robots/robot.py": "36078321e5d8476a0d7f6dce33084cc359a17983a1ceef35666779752f795de6"
+    },
+    "license": "MIT (robosuite/LICENSE)",
+    "path_in_repository": "",
+    "repository": "https://github.com/ARISE-Initiative/robosuite.git",
+    "tag": "v1.5.1"
+  }
+}

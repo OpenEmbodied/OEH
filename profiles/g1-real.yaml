@@ -1,0 +1,12 @@
+# G1 真机。整份世界在 `bundles/unitree-real.yaml`（= sim 那一份，`rule-run-mode.mode`
+# 换成 `confirm`：每一个 motion 提案都要人点头）。
+#
+#   cargo run -p oeh-cli --features oeh-brain/tls -- run --profile profiles/g1-real.yaml
+#   oeh-adapter-unitree --socket ./run/oeh.sock --backend real --config python/oeh-adapter-unitree/configs/g1-real.yaml
+#   oeh-distill-vision  --socket ./run/oeh.sock --detector yolo --weights ./yolo11s.pt
+#   oeh-console         --socket ./run/oeh.sock --tail act/,brain/,obs/,safety/   # 必须有人在
+#
+# 里程碑 1 的 `--backend real` 是骨架（`start()` 抛 NotImplementedError）。这份 profile
+# 先把真机那一侧的决定写在明处：`confirm` + 一个必须在场的审批端。
+bundles: [unitree-real]
+patch: []

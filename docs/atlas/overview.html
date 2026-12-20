@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How OpenEmbodied Harness is built</title>
+<meta name="claude:search" content="Architecture overview of OpenEmbodied Harness (OEH), an open-source runtime governance kernel for embodied agents, written in Rust. One page covering where the kernel sits between algorithms and the robot's low-level bus, the path of one proposal through admission, the single world log, the brain and adapter seams, the boundary protocol, and a code map. Part of the OEH Atlas.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="overview.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="kernel">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Start here</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="overview.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Architecture overview</span>
+  <h1>How OpenEmbodied Harness is built</h1>
+  <p class="lede">OEH is a runtime governance kernel for embodied agents. It sits above a robot's low-level bus and below whatever algorithm decides what to do. It does not plan and it does not drive motors. It decides whether a proposed motion runs, holds that motion on a lease while it does, and keeps one ordered record of everything that happened.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-kernel</code><code>crates/oeh-admission</code><code>crates/oeh-proto</code><code>crates/oeh-rpc</code><code>crates/oeh-distill</code><code>crates/oeh-brain</code><code>python/oeh-sdk</code></div>
+
+  <h2>Where it sits</h2>
+  <p>An algorithm, whatever kind it is, attaches to the kernel as a <em>brain</em>. A body, whatever robot or simulator it is, attaches as an <em>adapter</em>. Data flows up: frames and events from the adapter are reduced to state and log entries, and reach a brain as an observation. Control flows down: a brain hands the kernel a proposal, the kernel judges it, and only then asks the adapter to act. There is no direct line from a brain to the body.</p>
+  <figure>
+    <svg viewBox="0 0 880 560" role="img" aria-label="Algorithms sit above the kernel and attach as brains. The low-level bus sits below and attaches through adapters. Observations rise from the kernel's record to a brain. A brain's proposal enters the admission pipeline, and only an admitted proposal is sent down to an adapter as a capability call.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <!-- algorithms -->
+      <text x="30" y="26" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-seams)">ALGORITHMS, ATTACHED AS BRAINS</text>
+      <g style="fill:color-mix(in srgb, var(--l-seams) 11%, var(--surface));stroke:var(--l-seams)" stroke-width="1.2">
+        <rect x="60" y="40" width="170" height="56" rx="8"/><rect x="250" y="40" width="170" height="56" rx="8"/>
+        <rect x="440" y="40" width="190" height="56" rx="8"/><rect x="650" y="40" width="170" height="56" rx="8"/>
+      </g>
+      <g font-size="13" text-anchor="middle" fill="currentColor" font-weight="600">
+        <text x="145" y="73">Learned policy</text><text x="335" y="73">Language-model agent</text>
+        <text x="535" y="73">Planner</text><text x="735" y="73">Your code</text>
+      </g>
+      <!-- kernel -->
+      <rect x="30" y="146" width="820" height="224" rx="12" stroke-width="1.4" style="fill:color-mix(in srgb, var(--l-control) 6%, var(--surface));stroke:var(--l-control)"/>
+      <text x="48" y="168" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-control)">OEH KERNEL &#183; THE RECORD</text>
+      <text x="566" y="168" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-control)">OEH KERNEL &#183; ADMISSION</text>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="60" y="191" width="120" height="40" rx="6"/><rect x="210" y="191" width="130" height="40" rx="6"/><rect x="370" y="191" width="100" height="40" rx="6"/>
+        <rect x="60" y="281" width="120" height="40" rx="6"/><rect x="210" y="281" width="130" height="40" rx="6"/><rect x="370" y="281" width="100" height="40" rx="6"/>
+        <rect x="500" y="191" width="100" height="40" rx="6"/><rect x="620" y="191" width="90" height="40" rx="6"/><rect x="730" y="191" width="100" height="40" rx="6"/>
+        <rect x="500" y="281" width="200" height="40" rx="6"/><rect x="730" y="281" width="100" height="40" rx="6"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="120" y="216">World log</text><text x="275" y="216">Cursor + wake</text><text x="420" y="216">Observation</text>
+        <text x="120" y="306">Frame store</text><text x="275" y="306">Distillers</text><text x="420" y="306">State + FSM</text>
+        <text x="550" y="216">Vocabulary</text><text x="665" y="216">Rules</text><text x="780" y="216">Approval</text>
+        <text x="600" y="299">Execution</text><text x="600" y="314" font-size="10.5">one motion slot, leased</text><text x="780" y="306">Recheck</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M180 211H208"/><path d="M340 211H368"/>
+        <path d="M180 301H208"/><path d="M340 301H368"/>
+        <path d="M250 281L150 233"/>
+        <path d="M600 211H618"/><path d="M710 211H728"/>
+        <path d="M665 231V279"/><path d="M780 231V279"/><path d="M730 301H702"/>
+        <path d="M420 191V98"/><path d="M550 96V189"/>
+        <path d="M120 418V323"/><path d="M600 321V416"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="216" y="249">events</text>
+        <text x="671" y="258">Allow</text><text x="786" y="258">approved</text><text x="720" y="184" text-anchor="middle">Ask</text>
+        <text x="412" y="128" text-anchor="end">observation, pushed on wake</text>
+        <text x="558" y="128" class="mono">turn/propose</text>
+        <text x="128" y="398">frames, events</text>
+        <text x="608" y="398" class="mono">capability/execute</text>
+      </g>
+      <!-- adapters -->
+      <text x="250" y="408" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-seams)">ADAPTERS</text>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-seams) 11%, var(--surface));stroke:var(--l-seams)">
+        <rect x="60" y="420" width="170" height="50" rx="8"/><rect x="250" y="420" width="170" height="50" rx="8"/>
+        <rect x="440" y="420" width="190" height="50" rx="8"/><rect x="650" y="420" width="170" height="50" rx="8"/>
+      </g>
+      <g font-size="13" text-anchor="middle" fill="currentColor" font-weight="600">
+        <text x="145" y="450">Robot adapter</text><text x="335" y="450">Sensor sidecar</text>
+        <text x="535" y="450">Simulator adapter</text><text x="735" y="450">Approval console</text>
+      </g>
+      <line x1="60" y1="496" x2="820" y2="496" stroke="currentColor" stroke-width="1.4"/>
+      <text x="440" y="518" font-size="11" font-weight="600" letter-spacing="1.4" text-anchor="middle" fill="currentColor">LOW-LEVEL BUS</text>
+      <text x="440" y="538" font-size="12" text-anchor="middle" fill="currentColor">vendor control stacks, simulators, device drivers</text>
+    </svg>
+    <figcaption>Adapters and external brains run in their own processes and reach the kernel through the boundary protocol. A proposal the rules deny, or that nobody approves, ends in the log as a refusal and never reaches the bottom row.</figcaption>
+  </figure>
+
+  <h2>What it guarantees</h2>
+  <p>The kernel is small because it only has to keep four things true. Everything else is a plugin.</p>
+  <div class="cards two">
+    <div class="card"><h3>A brain never touches the body</h3><p>Inside a turn a brain can do two things: propose, and end the turn. Speaking and asking a human are proposals too. Motion happens when the kernel executes an admitted proposal.</p></div>
+    <div class="card"><h3>Rules can only tighten</h3><p>A verdict moves one way, <span class="v v-allow">Allow</span> to <span class="v v-ask">Ask</span> to <span class="v v-deny">Deny</span>. A rule that tries to loosen it is treated as tampering and the answer becomes Deny.</p></div>
+    <div class="card"><h3>Unknown means no motion</h3><p>A rule that cannot read the state it needs answers Deny or Ask, never Allow. An Ask with no approver attached, or with no answer in time, is a refusal. <code>oeh run</code> does not start a profile in which a plugin failed.</p></div>
+    <div class="card"><h3>Vendor differences stay in adapters</h3><p>An adapter declares the streams it publishes and the capabilities it can execute. The layers above work from those declarations.</p></div>
+  </div>
+  <p>The <a href="invariants.html">invariants page</a> shows where each one is enforced in the code and which tests hold it.</p>
+
+  <h2>The path of one proposal</h2>
+  <p>The pipeline is fixed, and every step writes an event that carries the trace id of the turn that started it.</p>
+  <ol class="steps">
+    <li><div><strong>Proposed.</strong> The kernel records <code>act/proposed</code>.</div></li>
+    <li><div><strong>Vocabulary.</strong> The capability must be registered and the parameters must pass its own schema. Otherwise the proposal is refused before any rule runs.</div></li>
+    <li><div><strong>Rule chain.</strong> One snapshot is taken of the clock, the robot state machine, distilled state and the emergency-stop flag, and every active rule is evaluated against it in order. Each rule returns <span class="v v-allow">Allow</span>, <span class="v v-ask">Ask</span> or <span class="v v-deny">Deny</span> and the chain keeps the tightest answer. A rule that changed parameters leaves <code>act/clamped</code>; one that tried to loosen the verdict leaves <code>safety/tamper_attempt</code>.</div></li>
+    <li><div><strong>Verdict.</strong> Deny ends in <code>act/refused</code>. Ask goes to an attached approver with a timeout, 20 s by default; no approver or no answer is a refusal. After an approval the rules run once more on a fresh snapshot: a Deny stops the proposal, and a second Ask is logged as <code>act/recheck</code> and does not ask again.</div></li>
+    <li><div><strong>Admitted.</strong> The kernel records <code>act/admitted</code>. A motion preempts the motion already running, and the robot state machine is driven to <code>ACTING</code>.</div></li>
+    <li><div><strong>Executed.</strong> <code>act/started</code>, the executor runs, <code>act/result</code>. While it runs the rules are rechecked every 200 ms and its lease every 100 ms. A failed recheck, a lost heartbeat, an emergency stop or the state machine leaving <code>ACTING</code> revokes it.</div></li>
+  </ol>
+  <p>More in <a href="admission.html">Admission and execution</a> and the <a href="rules.html">rule catalogue</a>.</p>
+
+  <h2>One clock, one record</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Form</th><th>Held in</th><th>What it is for</th></tr></thead>
+    <tbody>
+      <tr><td>Frames</td><td><code>FrameStore</code>, one ring per stream</td><td>High-rate sensor and state samples. Frame bytes travel through shared memory, not through JSON-RPC.</td></tr>
+      <tr><td>World events</td><td><code>WorldLog</code></td><td>The ordered record of everything that happened. The kernel assigns each event its sequence number and time.</td></tr>
+      <tr><td>Distilled state</td><td><code>StateRegistry</code> and the robot state machine</td><td>The latest value of each named fact, with its source and age. Distillers write it; rules read it.</td></tr>
+      <tr><td>Observation</td><td>built per brain, per turn</td><td>What a brain is shown: by default at most 32 events and 8 KiB, merged by key and trimmed by salience. The event that woke the brain is always kept.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Each brain has a cursor on the world log. A wake policy maps event kinds to one of five actions: <code>ignore</code>, <code>accumulate</code>, <code>wake</code>, <code>steer</code> or <code>interrupt</code>. A fast brain and a slow brain are the same kernel code with different wake policies. See <a href="world-log.html">World log and observations</a>.</p>
+
+  <h2>The seam above: brains</h2>
+  <p>To the kernel a brain is something that can be handed an observation and a turn handle, and then thinks for itself. What it thinks with is not the kernel's concern: a learned policy, a language model, a planner or a script all attach the same way.</p>
+  <ul>
+    <li><strong>The contract</strong> lives in <code>crates/oeh-kernel</code>. A brain is given a turn, may propose, and ends the turn. It can be steered or interrupted while it is working.</li>
+    <li><strong>A reference brain</strong> ships in <code>crates/oeh-brain</code>: a model loop that renders the observation, calls a model, and turns each tool call into a proposal. Model vendors are entries in a provider file, not code.</li>
+    <li><strong>External brains</strong> attach over the boundary from any process, for example through the Python SDK.</li>
+    <li><strong>A guard on self-revision.</strong> A brain may keep skill files and memory notes. Writes go through one store with a ledger, and a write aimed at a protected path, such as the bundles, patches, wake policies or crates, is refused and logged as <code>safety/tamper_attempt</code>.</li>
+  </ul>
+  <p>See <a href="brains.html">Brain contract and native loop</a>.</p>
+
+  <h2>The seam below: adapters</h2>
+  <p>An adapter is the only part that knows which body is underneath. It is a plugin that declares two things, the streams it publishes and the capabilities it can execute, and keeps a heartbeat. Its health is not something it claims: the kernel observes it, from the heartbeat and from how fresh each stream is.</p>
+  <ul>
+    <li><strong>Capabilities</strong> are the vocabulary of the whole system: a brain can only propose what some adapter, or the kernel itself, has registered.</li>
+    <li><strong>Execution is leased.</strong> The adapter receives <code>capability/execute</code>, heartbeats while the body moves, and answers with a result. If the heartbeats stop, the lease expires and the motion slot is taken back.</li>
+    <li><strong>Attachment is reversible.</strong> What a remote adapter declares is registered as effects that are undone when its plugin is disposed. A dropped connection and a removed plugin are the same event to the kernel.</li>
+  </ul>
+  <p>See <a href="adapters.html">Adapters and capabilities</a>.</p>
+
+  <h2>The wire</h2>
+  <p>Everything outside the kernel process speaks one JSON-RPC 2.0 line protocol. The method table lives in one file, <code>crates/oeh-proto/src/rpc.rs</code>, and the Python SDK mirrors it.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Role</th><th>Calls the kernel</th><th>Kernel calls back</th><th>Python SDK</th></tr></thead>
+    <tbody>
+      <tr><td>Plugin or adapter</td><td><code>plugin/register</code> <code>event/emit</code> <code>capability/result</code></td><td><code>capability/execute</code> <code>capability/cancel</code></td><td><code>Plugin</code></td></tr>
+      <tr><td>Brain</td><td><code>brain/attach</code> <code>turn/propose</code> <code>turn/done</code></td><td><code>brain/turn</code> <code>brain/steer</code> <code>brain/interrupt</code></td><td><code>Brain</code></td></tr>
+      <tr><td>Approver</td><td><code>approval/attach</code></td><td><code>approval/request</code></td><td><code>Approver</code></td></tr>
+      <tr><td>Observer</td><td><code>robot/state</code> <code>log/tail</code> <code>log/replay</code></td><td>event stream</td><td><code>Client</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Three transports exist: a Unix socket, a WebSocket and stdio. Only the Unix socket is on by default. It is created with mode <code>0600</code> and the peer's user id is checked after accept. See <a href="protocol.html">Boundary protocol and SDK</a>.</p>
+
+  <h2>Assembly</h2>
+  <p>The kernel is one Rust process. Every piece of it, from the world log to a single rule, is a plugin with two methods: <code>manifest()</code> says what it needs and provides, <code>apply()</code> starts it. Plugins register at compile time; a profile only decides which rows are active and how they are configured.</p>
+  <ul>
+    <li><strong>Fibers.</strong> Each active row becomes a fiber in a flat, ordered list. It activates when its dependencies are present and falls back to pending, with its effects undone, when one of them goes away.</li>
+    <li><strong>One loop.</strong> The main loop takes operations from a bounded queue, 4,096 by default, and answers <code>Busy</code> when it is full.</li>
+    <li><strong>Layering.</strong> <code>oeh run --profile X</code> stacks bundles in order, then the profile's own patch, then a home patch file if one exists, then any extra patch files.</li>
+  </ul>
+  <p>See <a href="kernel.html">Kernel assembly</a>.</p>
+
+  <h2>Code map</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Path</th><th>What it holds</th><th>Lines</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-kernel</code></td><td>Plugins and fibers, the world log, state, observations, the brain host</td><td class="num">5,621</td></tr>
+      <tr><td><code>crates/oeh-admission</code></td><td>The admission pipeline, execution and leases, the sixteen rules</td><td class="num">6,802</td></tr>
+      <tr><td><code>crates/oeh-distill</code></td><td>Distillers, the state-machine driver, the emergency-stop reader</td><td class="num">2,374</td></tr>
+      <tr><td><code>crates/oeh-predict</code></td><td>The predictor slot and a kinematic baseline</td><td class="num">433</td></tr>
+      <tr><td><code>crates/oeh-proto</code>, <code>crates/oeh-rpc</code></td><td>The boundary protocol and its transports</td><td class="num">8,287</td></tr>
+      <tr><td><code>crates/oeh-brain</code></td><td>The reference brain, model wires, the guarded knowledge store</td><td class="num">18,206</td></tr>
+      <tr><td><code>crates/oeh-cli</code></td><td>The <code>oeh</code> command</td><td class="num">328</td></tr>
+      <tr><td><code>python/oeh-sdk</code></td><td>The boundary protocol, Python side</td><td class="num">2,501</td></tr>
+    </tbody>
+  </table></div>
+  <p>Line counts are source lines under each crate's <code>src/</code> directory or the package's module directory, tests excluded. The Rust workspace builds with <code>cargo build --workspace --locked</code> and carries 797 tests.</p>
+
+  <h2>What the kernel leaves to others</h2>
+  <ul>
+    <li><strong>Deciding what to do.</strong> The kernel hosts algorithms; it is not one. It judges proposals and has no opinion on how they were produced.</li>
+    <li><strong>Servo control.</strong> Motor control stays in the vendor's stack or the simulator. The kernel decides whether a command is sent, not how a joint tracks it.</li>
+    <li><strong>World models.</strong> The kernel has a predictor slot and ships a kinematic extrapolator for it. A learned model plugs into the same slot.</li>
+    <li><strong>Multi-resource scheduling.</strong> There is one motion slot for the whole body.</li>
+  </ul>
+
+  <h2>Pages in this atlas</h2>
+  <div class="related">
+    <a class="o" href="invariants.html"><b>The four invariants</b><span>Where each one is enforced.</span></a>
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>How a proposal becomes motion.</span></a>
+    <a class="c" href="rules.html"><b>Rule catalogue</b><span>The sixteen rules that ship.</span></a>
+    <a class="c" href="world-log.html"><b>World log and observations</b><span>The single record.</span></a>
+    <a class="s" href="brains.html"><b>Brain contract and native loop</b><span>The seam above.</span></a>
+    <a class="s" href="adapters.html"><b>Adapters and capabilities</b><span>The seam below.</span></a>
+    <a class="s" href="protocol.html"><b>Boundary protocol and SDK</b><span>The wire.</span></a>
+    <a class="s" href="kernel.html"><b>Kernel assembly</b><span>Plugins, fibers and profiles.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

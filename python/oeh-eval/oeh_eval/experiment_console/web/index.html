@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>OEH · 实验控制台</title>
+  <style>/*__STYLE__*/</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="OEH Console"><span class="brand-mark">O<span>↗</span></span><span>OEH<span class="brand-sub">EXPERIMENT CONSOLE</span></span></a>
+    <div class="workspace"><span class="workspace-icon">E</span><span>Embodied Intelligence<small>研究工作空间</small></span><span class="workspace-dot"></span></div>
+    <div class="nav-caption">工作空间</div>
+    <button class="nav-item active" data-view="monitor"><span data-icon="grid"></span>实验监测<span class="nav-number" id="nav-count">—</span></button>
+    <button class="nav-item" data-view="create"><span data-icon="plus"></span>创建实验</button>
+    <div class="nav-caption nav-section">连接的服务器</div>
+    <div class="server-nav"><span class="dot green"></span><span id="server-label">Project 5090</span><small id="server-card-count">— GPU</small></div>
+    <div class="sidebar-note"><span data-icon="shield"></span><strong>本地控制，远端只读</strong><p>保留运行中的实验。新队列确认后保存，启动前独立预检。</p></div>
+    <div class="sidebar-bottom"><span class="avatar">XY</span><span>OEH Research<small>LOCAL WORKSPACE</small></span><span class="local-dot"></span></div>
+  </aside>
+
+  <main>
+    <header class="topbar"><div class="breadcrumb">Workspace <span>/</span> <strong id="breadcrumb-current">实验监测</strong></div><div class="topbar-right"><span class="local-label"><span class="dot blue"></span>LOCAL CONSOLE</span><a id="export-link" class="button subtle" href="/export/all.html" download="oeh-experiment.html"><span data-icon="download"></span>导出 HTML</a></div></header>
+    <section class="page-heading"><div><div class="eyebrow">RESEARCH OPERATIONS</div><h1 id="page-title">让每张卡，都有迹可循<span class="title-dot">.</span></h1><p id="page-subtitle">GPU 资源、任务进度与执行记录，集中在一处。</p></div><div class="heading-actions"><span class="live-label" id="live-label"><span class="dot green"></span>正在同步</span><button class="button secondary" id="refresh"><span data-icon="refresh"></span>刷新状态</button><button class="button primary" data-view="create" id="new-experiment"><span data-icon="plus"></span>新建实验</button></div></section>
+    <div id="notice" class="notice" hidden></div>
+    <section id="monitor-view">
+      <div class="metrics" id="metrics"></div>
+      <section class="panel resource-panel"><div class="section-heading"><div><h2><span data-icon="chip"></span>GPU 资源概览 <span class="counter" id="gpu-count">—</span></h2><p>同一张卡可同时承载模型与多个仿真任务。</p></div><div class="legend"><span><i class="legend-dot idle"></i>空闲</span><span><i class="legend-dot simulation"></i>仿真</span><span><i class="legend-dot model"></i>模型</span><span><i class="legend-dot foreign"></i>其他占用</span></div></div><div class="gpu-grid" id="gpu-grid"></div><div class="resource-footer"><span><span data-icon="clock"></span><span id="gpu-time">尚无 GPU 快照</span></span><span>点击可用卡，将其加入下一轮仿真资源池</span></div></section>
+      <section class="panel task-panel"><div class="section-heading"><div><h2><span data-icon="list"></span>任务进度 <span class="counter" id="task-count">—</span></h2><p>Token 为已返回调用的 input + output；cached input 是其中的子集。</p></div><select id="experiment-filter" aria-label="选择实验"></select></div><div class="table-toolbar"><div class="filter-pills" id="status-filters"></div><label class="search"><span data-icon="search"></span><input id="task-search" placeholder="搜索任务…" aria-label="搜索任务"></label></div><div class="table-scroll"><table><thead><tr><th>任务 / TASK</th><th>状态</th><th>GPU · SLOT</th><th class="step-column">步数 / MAX STEP</th><th>INPUT / CACHED</th><th>OUTPUT</th><th>TOTAL TOKEN</th><th>调用 / RESET</th><th>本地记录</th></tr></thead><tbody id="task-rows"></tbody></table></div><div class="table-footer"><span id="table-summary">—</span><span>中止与任务失败分开统计 · 在途或未知 usage 不填零</span></div></section>
+    </section>
+
+    <section id="create-view" hidden>
+      <div class="creation-intro"><span class="step-label">01 — CONFIGURE</span><div><h2>从任务到队列，一次规划。</h2><p>选择任务和仿真卡，以原生 step 上限均衡分配。OpenWAM 使用独立资源。</p></div><span class="baseline-badge" id="baseline-label">冻结代码基线</span></div>
+      <section class="panel builder-settings"><label>实验名称<input id="experiment-name" placeholder="例如 Precision · Surface geometry v1" maxlength="100"></label><label>Seed<input id="experiment-seed" type="number" min="0" value="0"></label><label>Layout<input id="experiment-layout" type="number" min="0" value="0"></label><label>OpenWAM GPU<select id="wam-gpu"></select></label></section>
+      <section class="panel"><div class="section-heading"><div><h2><span data-icon="chip"></span>选择仿真资源 <span class="counter" id="selected-gpu-count">0 张卡</span></h2><p>保留已有模型角色；运行中的本组任务之后可接续排队。</p></div><span class="small-muted">预留原生增长余量与 2 GiB 卡级空间</span></div><div class="gpu-grid" id="builder-gpus"></div></section>
+      <section class="panel catalog-panel"><div class="section-heading"><div><h2><span data-icon="layers"></span>任务目录 <span class="counter" id="catalog-count">42 TASKS</span></h2><p>按原生类别组织，点击任务加入或取消。step 上限来自冻结的任务源码。</p></div><label class="search"><span data-icon="search"></span><input id="catalog-search" placeholder="搜索全部类别…" aria-label="搜索任务目录"></label></div><div class="catalog" id="catalog"></div></section>
+      <div class="builder-summary"><div class="selection-info"><span class="selection-icon" data-icon="check"></span><span><strong id="selection-count">尚未选择任务</strong><small id="selection-detail">选择任务与 GPU 后生成具体排队方案</small></span></div><div><button id="clear-selection" class="button subtle">清空选择</button><button id="plan-button" class="button primary"><span data-icon="route"></span>生成排队方案<span>→</span></button></div></div>
+      <p class="builder-footnote">创建后状态为「待启动预检」。当前版本保存新实验与有序队列，不直接启动仿真、替换模型或中止现有任务。</p>
+    </section>
+    <footer class="page-footer"><span>OEH · OPEN EMBODIED HARNESS</span><span id="update-time">等待首份观测</span></footer>
+  </main>
+
+  <dialog id="plan-dialog"><div class="dialog-head"><div><div class="eyebrow">02 — REVIEW & CREATE</div><h2>确认你的实验队列</h2></div><button class="icon-button" data-close="plan-dialog" aria-label="关闭">×</button></div><div id="plan-content"></div><div class="dialog-actions"><span>确认仅创建本地实验，远端启动前仍需预检。</span><button class="button secondary" data-close="plan-dialog">返回修改</button><button class="button primary" id="confirm-create">确认创建实验</button></div></dialog>
+  <dialog id="video-dialog"><div class="dialog-head"><div><div class="eyebrow">TRAJECTORY RECORDING</div><h2 id="video-title">任务视频</h2></div><button class="icon-button" data-close="video-dialog" aria-label="关闭视频">×</button></div><video id="video-player" controls preload="metadata"></video><div class="video-note">从左到右：Head / Left wrist / Right wrist。标记「部分」的视频不代表完整 episode。</div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script>/*__BOOTSTRAP__*/</script>
+  <script>/*__APP__*/</script>
+</body>
+</html>

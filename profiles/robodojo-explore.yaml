@@ -1,0 +1,32 @@
+# RoboDojo ARX-X5, EXPLORATION lane / 探索
+#
+# Bootstrapping only. Nothing measured here is quotable: a relaxed step budget, `reset`
+# and multiple attempts all make an episode benchmark-invalid, and the run records that
+# fact in its own artifacts (`step_limit_override.json`, `native_step_limit_override`,
+# `mode: exploration_only`, `training_eligible: false` — see
+# `oeh_vla.arx_ledger.archive_metadata_extra`). Quote `profiles/robodojo-eval.yaml`.
+#
+# `PatchOp::Replace` replaces the WHOLE `config` value, so every key below restates the
+# bundle's value even when it is unchanged.
+bundles: [robodojo-arx-x5]
+patch:
+  - insert:
+      # Unattended approval. In this lane an `Ask` is the chain telling the brain to look
+      # again (`rule-keepout` near a placed object, `rule-finish-gate` on a premature
+      # success claim) and there is no human in front of the run to answer it. Written out
+      # here rather than in the bundle: "nobody is watching, proceed" is a per-run decision.
+      - { id: approval-auto, config: { allow: true } }
+  # Reset gating is stated TWICE on purpose, and the two must agree:
+  #   * `rule-whitelist.allowed` below is the operator's static declaration of what this
+  #     run is permitted to do at all;
+  #   * `rule-mode.mode` is the profile-level assertion of which lane this is.
+  # Either one alone would let a copy-pasted profile quietly enable `reset` in an
+  # evaluation run.
+  - { id: rule-mode, config: { mode: exploration, exploration_only: [arx_x5_reset] } }
+  # `ask`, not `deny`: exploration is where the keep-out radii are still being learned, and
+  # a Deny here would stop the lane that produces the evidence. `approval-auto{allow:true}`
+  # above answers it, so the Ask shows up in the log as a decision rather than a refusal.
+  - { id: rule-keepout, config: { caps: [arx_x5_move_eef, arx_x5_move_relative], radius_m: 0.10, verdict: ask } }
+  # The bundle's list PLUS `arx_x5_reset`. `allowed` replaces, never merges — the other
+  # fourteen names are restated here for that reason, not because they differ.
+  - { id: rule-whitelist, config: { allowed: [arx_x5_vla_act, arx_x5_move_eef, arx_x5_move_relative, arx_x5_set_gripper, arx_x5_wait, arx_x5_return_to_start, arx_x5_reset, arx_x5_finish, arx_x5_render, arx_x5_view_env_state, arx_x5_sample_world_xyz, arx_x5_query_world_map, say, ask_human, stop, recover] } }

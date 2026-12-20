@@ -1,0 +1,148 @@
+# RoboDojo ARX-X5 manipulation route / RoboDojo ARX-X5 操作路线
+#
+# One world for both profiles. `profiles/robodojo-explore.yaml` and
+# `profiles/robodojo-eval.yaml` differ only by a patch layer; everything that is the
+# same in exploration and in evaluation is written here exactly once.
+#
+# Row order is load bearing twice over:
+#   * `frame-store` must precede `admission` (`FiberTree::settle` activates a row only
+#     once its injects are satisfied, and it walks the rows in order);
+#   * the rule rows set the admission chain order, because `admission` appends each
+#     registered rule to a Vec in registration order. Chain order is an implementation
+#     detail, not a documented guarantee — nothing here may depend on *which* rule owns
+#     a refusal reason, only on the set of rules that ran.
+#
+# The capability surface is NOT in this file. `arx_x5_*` is provided by two out-of-process
+# plugins that connect over `rpc-server` and call `plugin/register`:
+#   * `ArxMotionPlugin` (`python/oeh-vla/oeh_vla/arx_plugin.py`) — the eight motion/control
+#     capabilities plus the `obs/arx_x5_ledger` event;
+#   * `ArxQueryPlugin` (`python/oeh-vla/oeh_vla/arx_query.py`) — the four query capabilities.
+# They are two plugins on two `Client` connections because one `Plugin` subclass per
+# `Client` is an SDK hard limit (`python/oeh-sdk/oeh_sdk/plugin.py:271-278`).
+#
+# Until the motion plugin has registered and emitted its seq-0 ledger event there is no
+# ledger in the state registry, the FSM is still BOOT, and every motion proposal is
+# refused. That is fail-closed working as intended, not a startup race — see
+# `experiments/harness-vla/arx_kernel_patch.py::await_arx_ready` for the readiness
+# predicate the runner must wait on.
+- { id: clock }
+# `retain` is the size of the IN-MEMORY ring (segment files on disk are not bounded by it).
+# An episode is ~70 primitives, each with an `act/*` chain plus one `obs/arx_x5_ledger`,
+# and a `finish` hold can sit for minutes without the brain waking: 32768 keeps a run's
+# worth of events inside the window so an idle brain's cursor does not slide out of it.
+- { id: world-log, config: { dir: ./logs/robodojo, segment_mb: 16, retain: 32768 } }
+# Must precede `admission`.
+- { id: frame-store, config: { window_s: 2.0 } }
+- { id: state-registry }
+- { id: robot-fsm }
+# Same path as `admission.estop_flag` below. The two must normalise to ONE path: if they
+# disagree, one side sees the e-stop and the other does not, and `admission` refuses to
+# activate with an `estop flag mismatch`. Keep them literally identical.
+- { id: distill-estop, config: { flag_path: ./run/estop } }
+# The ledger bridge. It is the ONLY owner of the `BOOT → STANDING` edge in this bundle
+# (`distill-fsm`, the only other code path with that edge, is deliberately absent — see
+# the omissions block at the bottom), and it is the only writer of the `gripper_cmd.*` /
+# `holding.*` / `native_*` / `eef_*` registers the six manipulation rules read.
+- { id: distill-arx-ledger }
+- { id: distill-hold }
+# `spec_path` is required and is read at activation: a missing or malformed spec is a
+# boot failure, loudly, rather than a placement register that silently never fills.
+# The path is relative to the run's cwd; `arx_kernel_patch.kernel_patch` rewrites it to
+# an absolute path so a run can be started from anywhere.
+# `keepout_radius_m` is left at its default 0.10 because it is the radius this distiller
+# STAMPS ONTO each `placement_verified.<object>` register, and `rule-keepout.radius_m`
+# below is the radius the rule falls back to when an entry carries none. The two answer the
+# same question and must move together; a per-entry value always wins over the rule's.
+- { id: distill-placement, config: { spec_path: ./task/robodojo/organize_table.json } }
+# 300 / 150 / 120: the last one is `rule-step-reserve.reserve_steps`, so the brain is told
+# about the reserve one mark before the chain starts refusing motion on it.
+- { id: distill-budget, config: { marks: [300, 150, 120] }  }
+- { id: distill-native }
+# 30 min. A `finish` hold runs until native termination and the brain's turn stays open
+# across it; the RPent evidence puts a ~1000-step hold at ~7.5 min of wall clock, and an
+# exploration turn that also re-grounds objects with depth queries runs longer still.
+- { id: brains, config: { session_dir: ./logs/sessions, turn_timeout_ms: 1800000 } }
+# `required_rules` is exactly the eleven rule ids that appear as rows below. Keep the two
+# lists literally in sync, and count them against the rows when either changes:
+#   * a rule NAMED here but absent from the chain makes the chain's INITIAL verdict
+#     `Ask{"missing required rules: …"}` — under `approval-auto{allow:false}` (the eval
+#     profile) that is a refusal, which is the intended fail-closed;
+#   * a rule present as a row but NOT named here silently leaves the chain if its injects
+#     go unmet, and nothing in the log says the protection is gone.
+- { id: admission, config: { required_rules: [rule-whitelist, rule-fsm, rule-run-mode, rule-mode, rule-step-reserve, rule-carry-speed, rule-hold-no-rotation, rule-keepout, rule-clamp, rule-finish-gate, rule-estop], estop_flag: ./run/estop } }
+# `allowed` REPLACES, it never merges. The four kernel-built-in channels at the end are
+# registered unconditionally by the `admission` row:
+#   * `recover` is the ONLY driver of `EMERGENCY_STOP → RECOVERING → STANDING`; dropping it
+#     makes an e-stop a one-way door that only a process restart reopens;
+#   * `ask_human` is how the brain escalates. `rule-keepout`'s explore-lane `Ask` is a
+#     different channel — that one is answered by `approval-auto` / `approval/attach`.
+# `arx_x5_reset` is deliberately ABSENT: only `profiles/robodojo-explore.yaml` adds it.
+- { id: rule-whitelist, config: { allowed: [arx_x5_vla_act, arx_x5_move_eef, arx_x5_move_relative, arx_x5_set_gripper, arx_x5_wait, arx_x5_return_to_start, arx_x5_finish, arx_x5_render, arx_x5_view_env_state, arx_x5_sample_world_xyz, arx_x5_query_world_map, say, ask_human, stop, recover] } }
+- { id: rule-fsm }
+- { id: rule-run-mode, config: { mode: active } }
+# The exploration/evaluation flag lives HERE and nowhere else — two profiles, not two
+# runtime flags. The explore profile patches `mode: exploration`.
+- { id: rule-mode, config: { mode: evaluation } }
+# `arx_x5_finish` is `control`, so the rule's own `class == Motion` gate already excludes
+# it; it must NOT be listed in `exempt`. The three that are listed are the escape hatches
+# that must stay reachable so the arms can get home on an exhausted budget.
+- { id: rule-step-reserve, config: { reserve_steps: 120, exempt: [arx_x5_return_to_start, arx_x5_wait, arx_x5_reset] } }
+# Carry mode. The memory's "speed 0.25-0.4" is advice to the brain; 0.4 here is the hard
+# boundary. Both exist on purpose — do not delete one because the other says the same.
+- { id: rule-carry-speed, config: { caps: [arx_x5_move_eef, arx_x5_move_relative], max_carry_speed: 0.4 } }
+# 4/4 wrist rotations while holding the alarm clock dropped it; 3 cm is the largest
+# translation increment a verified hold survived at carry speed.
+- { id: rule-hold-no-rotation, config: { caps: [arx_x5_move_eef, arx_x5_move_relative], max_rot_rad: 0.05, max_translation_m: 0.03 } }
+# `deny` in evaluation, `ask` in exploration. A verified placement is a subgoal already
+# paid for: the g7 lane put all four items down and then lost the episode when a returning
+# arm stalled beside the monitor and brushed the figurine off.
+- { id: rule-keepout, config: { caps: [arx_x5_move_eef, arx_x5_move_relative], radius_m: 0.10, verdict: deny } }
+# `rule-clamp` walks TOP-LEVEL numeric keys only, so it cannot reach the nested per-arm
+# `{dx, dy, dz, …}` dicts. The 3 cm translation bound therefore lives in
+# `rule-hold-no-rotation`, not here. Every envelope below matches the capability's own
+# `params_schema` bound, for two reasons: a brain told it may ask for 50 steps and then
+# silently clamped to 20 would see a parameter in the log it never proposed, with no way to
+# know why; and clamped params are re-validated against `params_schema`, so a clamp that
+# wrote a float into an `integer`-typed key (`max_steps`, `steps`, `execute_steps`) would
+# become `act/refused{stage:"rules", reason:"clamped params violate schema: ..."}`.
+# Matching the bounds makes this rule a defence in depth that can never fire on these keys:
+# the capability's own schema refuses the out-of-range value first.
+- { id: rule-clamp, config: { envelopes: {
+      arx_x5_move_eef: { speed: [0.1, 1.0], max_steps: [1, 200] },
+      arx_x5_move_relative: { speed: [0.1, 1.0], max_steps: [1, 200] },
+      arx_x5_set_gripper: { opening: [0, 1], steps: [1, 40] },
+      arx_x5_wait: { steps: [1, 60] },
+      arx_x5_vla_act: { execute_steps: [1, 50] },
+      arx_x5_return_to_start: { lift_m: [0, 0.5], max_steps: [1, 400] } } } }
+# Asks (never denies) when `finish(success)` is proposed with a gripper still commanded
+# closed or the arms not home. A Deny here would leave the episode unscored, which is the
+# one outcome this whole route exists to avoid.
+- { id: rule-finish-gate, config: { cap: arx_x5_finish, min_gripper_cmd: 0.8 } }
+- { id: rule-estop }
+# `cancel_grace_ms: 15000` is inherited from `run_episode.py` and has never been measured
+# against a cancel that lands during a `finish` hold. `execute_accept_ms: 5000` is written
+# out because a patch layer that Replaces this row replaces the WHOLE config value: omit
+# it there and the kernel silently falls back to 2000 ms.
+- { id: rpc-server, config: { uds: ./run/oeh.sock, ws: null, cancel_grace_ms: 15000, execute_accept_ms: 5000 } }
+#
+# ---------------------------------------------------------------------------------------
+# Deliberate omissions. Each of these is in a G1 bundle and each would actively harm here.
+#
+# `mock-stream`, `mock-executor`, `mock-brain`  — synthetic G1 signals and fake
+#     capabilities. `mock-executor` would additionally collide on capability names with
+#     the real plugin, and one rejected capability fails the WHOLE `plugin/register`.
+# `frame-counter`                               — fails activation on an unregistered
+#     stream, which makes `oeh run` bail before the adapter ever connects.
+# `distill-fsm`, `distill-watchdog`, `distill-ground` — all three read G1 lowstate /
+#     detections. `distill-fsm` is also the only other owner of `BOOT → STANDING`;
+#     dropping it is what lets `distill-arx-ledger` own that edge without a conflict.
+# `rule-pose`, `rule-watchdog`                  — DENY ALL MOTION when their G1 registers
+#     are absent. On this route they are absent by construction.
+# `rule-scene`                                  — scoped to `walk` / `approach` / `turn` /
+#     `gesture`, so for every `arx_x5_*` name it is a silent no-op. Keeping it would look
+#     like protection that is not there.
+# `predict-kinematic`, `distill-surprise`, `rule-dryrun` — constant-velocity base
+#     extrapolation is meaningless for an arm; a zero-velocity trajectory never breaches
+#     an envelope, so `rule-dryrun` would pass everything.
+# `approval-auto`                               — unattended approval must be a decision
+#     written out in each profile, not inherited by every run that uses this bundle.

@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>内核装配</title>
+<meta name="claude:search" content="OEH 内核进程如何装配并运行。涵盖 Plugin trait 与清单（manifest）、编译期插件注册、配置档的行与纤程（fiber）、纤程状态机、效果及其撤销、启动序列与 settle 报告、带界操作队列的主循环、时钟、会话日志、内置开发插件，以及 oeh run 命令做了什么。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="kernel.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>接缝</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="kernel.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">接缝 &#183; 插件与配置档</span>
+  <h1>内核装配</h1>
+  <p class="lede">内核是一个由插件（plugin）组成的 Rust 进程。配置档（profile）列出要运行哪些插件，以及如何配置它们。内核把每一行变成一个纤程（fiber），启动所有依赖已就绪的纤程，然后运行一个循环，直到被告知停止。本页说明这套装配如何工作，以及 <code>oeh run</code> 怎样启动它。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-kernel/src/plugin.rs</code><code>crates/oeh-kernel/src/fiber.rs</code><code>crates/oeh-kernel/src/kernel.rs</code><code>crates/oeh-kernel/src/op.rs</code><code>crates/oeh-kernel/src/factories.rs</code><code>crates/oeh-kernel/src/profile.rs</code><code>crates/oeh-kernel/src/session_log.rs</code><code>crates/oeh-kernel/src/builtin/</code><code>crates/oeh-cli/src/main.rs</code><code>bundles/dev-mock.yaml</code></div>
+
+  <h2>Plugin trait</h2>
+  <p>内核运行的一切都是插件，从世界日志到单条准入规则都不例外。插件实现 <code>Plugin</code> trait，它定义在 <code>crates/oeh-kernel/src/plugin.rs</code> 中，有两个方法。</p>
+  <ul>
+    <li><code>manifest()</code> 返回一个 <code>Manifest</code>（定义在 <code>crates/oeh-proto/src/manifest.rs</code>）。创建纤程时读取它，早于任何运行。</li>
+    <li><code>apply(ctx, config)</code> 启动插件。它接收一个 <code>Ctx</code> 句柄和该行的 JSON 配置，返回 <code>Ok</code> 或 <code>PluginError</code>。</li>
+  </ul>
+  <p>清单包含 <code>name</code>、<code>inject</code> 列表、<code>provide</code> 列表、若干流声明和一个可选的配置模式。装配靠这两个列表完成。服务（service）是内核 <code>ServiceRegistry</code> 中一个有名字、有类型的值。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>字段</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>inject</code></td><td>插件需要的服务。注册表里凑齐所有这些服务之前，纤程不能启动。</td></tr>
+      <tr><td><code>provide</code></td><td>插件承诺在 <code>apply</code> 运行期间注册的服务。之后若缺少任何一个，纤程即失败。</td></tr>
+    </tbody>
+  </table></div>
+  <p>在 <code>apply</code> 内部，插件通过 <code>Ctx</code> 工作。<code>ctx.get::&lt;T&gt;(name)</code> 取得一个已注入的服务。<code>ctx.provide(name, value)</code> 注册一个服务；若别的纤程已占用该名字，则以 <code>AlreadyProvided</code> 失败。<code>ctx.parse_config</code> 解码该行的配置，出错时会指出插件名。<code>ctx.spawn</code> 和 <code>ctx.spawn_interval</code> 启动任务，<code>ctx.on_dispose</code> 注册清理动作。<code>ctx.sibling_config</code> 读取另一行在 <code>apply</code> 运行时的配置。代码注释说明它只用于一致性检查，因为它不产生依赖顺序。</p>
+
+  <h2>注册与工厂表</h2>
+  <p>插件通过 <code>inventory</code> crate 在编译期注册。每个插件文件末尾有一行 <code>inventory::submit!</code>，提交一个 <code>PluginFactory</code>：一个 <code>id</code> 字符串，加一个返回装箱插件的 <code>build</code> 函数。例如，<code>crates/oeh-kernel/src/builtin/clock.rs</code> 提交的 id 是 <code>clock</code>。</p>
+  <p>工厂表就是所有已提交工厂的集合。<code>find_factory(id)</code> 在其中查找，<code>factory_ids()</code> 返回排序后的 id。只有 crate 被链接进二进制，工厂才存在。因此 <code>crates/oeh-cli/src/main.rs</code> 引用了 <code>oeh_admission</code>、<code>oeh_brain</code>、<code>oeh_distill</code> 和 <code>oeh_predict</code>，写法是 <code>use ... as _</code>。<code>oeh plugins</code> 会打印表中的每个 id。</p>
+
+  <h2>配置档的行与纤程</h2>
+  <p>配置档的一行是一个 <code>EntryRow</code>，定义在 <code>crates/oeh-kernel/src/profile.rs</code> 中。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>字段</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>id</code></td><td>工厂 id，用来选定插件。</td></tr>
+      <tr><td><code>name</code></td><td>可选。用于区分 <code>id</code> 相同的两行。<code>EntryRow::key()</code> 有 name 就返回 name，否则返回 id。状态输出和补丁都使用这个键。</td></tr>
+      <tr><td><code>config</code></td><td>交给 <code>apply</code> 的 JSON，默认为 null。</td></tr>
+      <tr><td><code>disabled</code></td><td>为 true 时，内核在启动时跳过该行。</td></tr>
+    </tbody>
+  </table></div>
+  <p>配置包（bundle）和补丁（patch）构建出行列表；分层方式见下文<a href="#profiles">配置档与补丁</a>。内核只看到最终的列表。对每个未禁用的行，<code>Kernel::boot</code> 按 <code>id</code> 查找工厂，构建插件，并调用 <code>FiberTree::add</code>。这会创建一个 <code>Fiber</code>，它持有该行、插件及其清单，状态为 <code>Pending</code>。纤程树是一个扁平的有序列表。某个 <code>id</code> 找不到工厂时，启动以 <code>BootError::UnknownPlugin</code> 中止。</p>
+  <p>文件 <code>bundles/dev-mock.yaml</code> 就是一个简单的行列表，<code>profiles/dev-mock.yaml</code> 选用了它：</p>
+  <pre><code>- { id: clock }
+- { id: world-log, config: { dir: ./logs/dev-mock, segment_mb: 16 } }
+- { id: frame-store, config: { window_s: 2.0 } }
+- { id: state-registry }
+- { id: robot-fsm }
+- { id: mock-stream, config: { stream_id: lowstate, hz: 500.0, payload: lowstate } }</code></pre>
+  <p>这是它 24 行中的前六行。行的顺序不决定启动顺序。<code>crates/oeh-kernel/tests/fiber_tree.rs</code> 中有一个测试，按与依赖相反的顺序添加插件，并检查它们最终都变为 active。</p>
+
+  <h2>纤程状态</h2>
+  <p>纤程处于五种状态之一。<code>FiberTree::settle</code> 让纤程在这些状态间迁移，直到没有变化。</p>
+  <figure>
+    <svg viewBox="0 0 920 290" role="img" aria-label="纤程状态机。新纤程为 Pending。所有注入的服务都存在时变为 Loading，随后 apply 成功则为 Active，apply 出错、panic 或未提供声明的服务则为 Failed。Active 纤程在某个注入的服务消失时回到 Pending。dispose 使纤程进入 Disposed。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.3" style="fill:var(--surface);stroke:var(--l-kernel)">
+        <rect x="60" y="110" width="120" height="44" rx="8"/>
+        <rect x="270" y="110" width="120" height="44" rx="8"/>
+        <rect x="480" y="110" width="120" height="44" rx="8"/>
+        <rect x="700" y="110" width="120" height="44" rx="8"/>
+        <rect x="270" y="230" width="120" height="44" rx="8"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="137">Pending</text><text x="330" y="137">Loading</text><text x="540" y="137">Active</text><text x="760" y="137">Disposed</text><text x="330" y="257">Failed</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M180 132H268"/>
+        <path d="M390 132H478"/>
+        <path d="M600 132H698"/>
+        <path d="M540 108C540 30 120 30 120 108"/>
+        <path d="M330 156V228"/>
+        <path d="M390 252H760V156"/>
+      </g>
+      <g font-size="11" fill="currentColor" text-anchor="middle">
+        <text x="224" y="122">依赖就绪</text>
+        <text x="434" y="122">apply 成功</text>
+        <text x="649" y="122">dispose</text>
+        <text x="330" y="40">注入的服务消失：撤销效果</text>
+        <text x="575" y="244">dispose（Pending 也可）</text>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="340" y="186">apply 返回错误、panic，</text>
+        <text x="340" y="200">或声明的 provide 缺失</text>
+        <text x="38" y="122" text-anchor="middle">add</text>
+      </g>
+      <path d="M20 132H58" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)"/>
+    </svg>
+    <figcaption><code>crates/oeh-kernel/src/fiber.rs</code> 中的纤程状态。只有 <code>Pending</code> 到 <code>Loading</code> 的迁移，以及从 <code>Active</code> 回落，发生在 <code>settle</code> 内部。<code>Failed</code> 除 dispose 外没有出路。</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <thead><tr><th>状态</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td><code>Pending</code></td><td>刚创建，或已回落。某个注入的服务缺失。<code>SettleReport::pending</code> 列出每个 pending 纤程及其缺失的服务名。</td></tr>
+      <tr><td><code>Loading</code></td><td>只在 <code>apply</code> 运行期间存在，而且只出现在 <code>settle</code> 内部。发布到世界日志的状态里不会出现它。</td></tr>
+      <tr><td><code>Active</code></td><td><code>apply</code> 成功，且每个声明的 <code>provide</code> 都已登记在这个纤程名下。</td></tr>
+      <tr><td><code>Failed</code></td><td><code>apply</code> 返回错误、panic，或有声明的服务未提供。纤程保留错误文本，已产生的部分效果会被撤销。<code>settle</code> 从不重试它。</td></tr>
+      <tr><td><code>Disposed</code></td><td>终态。纤程被 <code>dispose</code> 移除，或在关机时被移除。</td></tr>
+    </tbody>
+  </table></div>
+  <h3>激活与丢失</h3>
+  <p><code>settle</code> 的每一轮按顺序做两件事。先把每个缺少注入服务的 <code>Active</code> 纤程退回 <code>Pending</code>。再激活每个注入服务都已齐备的 <code>Pending</code> 纤程。它重复这两步，直到某一轮没有任何变化，所以一条依赖链一次调用就能解析完。<code>apply</code> 内部的 panic 会被捕获并按错误处理，因此不会逃出 <code>settle</code>。</p>
+  <p>提供方被 dispose 时，它的服务被撤销。依赖它的纤程回落到 <code>Pending</code> 并撤销效果，依赖这些纤程的纤程接着回落。<code>fiber_tree.rs</code> 中有一个测试，搭出两级依赖链并检查这个级联。提供方回来后，依赖方从头重新运行 <code>apply</code>。</p>
+
+  <h2>效果与撤销</h2>
+  <p>插件通过 <code>Ctx</code> 做的每件事，都是属于它的纤程的效果。<code>ctx.provide</code> 注册一个服务和与之对应的撤销动作。<code>ctx.spawn</code> 和 <code>ctx.spawn_interval</code> 注册一个任务中止动作。<code>ctx.on_dispose</code> 注册任意闭包。纤程把这些保存为一个清理函数（disposer）列表。</p>
+  <ul>
+    <li>清理函数按注册的逆序运行。</li>
+    <li>纤程回落到 <code>Pending</code>、在 <code>apply</code> 期间失败、被 dispose，或内核关机时，它们都会运行。</li>
+    <li>纤程已被拆除后才注册的清理函数会立即运行。存活标志和列表共用一把锁，所以两者之间不会丢失任何清理函数。</li>
+    <li>只有提供方能撤销服务。别的纤程发起的撤销不起作用。</li>
+    <li><code>spawn_interval</code> 先等满一个周期才触发第一次，因此启动时开始的工作不会与最初的操作抢跑。</li>
+  </ul>
+  <p>因此，插件的状态就是它的清理函数所能撤销的部分。想要被干净移除的插件，应把每个外部效果都通过 <code>Ctx</code> 注册。</p>
+
+  <h2>启动与 settle 报告</h2>
+  <figure>
+    <svg viewBox="0 0 920 250" role="img" aria-label="启动路径。配置档的行按 id 在工厂表中查找，得到的每个插件作为 Pending 加入纤程树，settle 不断激活纤程直到没有变化。oeh run 检查得到的 SettleReport：有任何纤程失败就停止运行，否则 Kernel run 启动主循环。">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.3" style="fill:var(--surface);stroke:var(--l-kernel)">
+        <rect x="10" y="50" width="170" height="60" rx="8"/>
+        <rect x="250" y="50" width="170" height="60" rx="8"/>
+        <rect x="490" y="50" width="170" height="60" rx="8"/>
+        <rect x="730" y="50" width="170" height="60" rx="8"/>
+        <rect x="730" y="160" width="170" height="60" rx="8"/>
+        <rect x="490" y="160" width="170" height="60" rx="8"/>
+        <rect x="250" y="160" width="170" height="60" rx="8"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="95" y="76">配置档的行</text><text x="335" y="76">工厂表</text><text x="575" y="76">纤程树</text><text x="815" y="76">settle()</text>
+        <text x="815" y="186">SettleReport</text><text x="575" y="186">oeh run</text><text x="335" y="186">Kernel::run</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor">
+        <text x="95" y="96">EntryRow 列表</text><text x="335" y="96">find_factory(id)</text><text x="575" y="96">add：状态 Pending</text><text x="815" y="96">激活至不再变化</text>
+        <text x="815" y="206">activated, failed, pending</text><text x="575" y="206">打印状态，检查 failed</text><text x="335" y="206">主循环</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah2)">
+        <path d="M180 80H248"/><path d="M420 80H488"/><path d="M660 80H728"/>
+        <path d="M815 112V158"/><path d="M728 190H662"/><path d="M488 190H422"/>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor">
+        <text x="214" y="70">行 id</text><text x="454" y="70">插件</text><text x="694" y="70">Pending</text>
+        <text x="695" y="182">报告</text><text x="455" y="182">无 failed</text>
+      </g>
+    </svg>
+    <figcaption>从行到 active 纤程的启动路径，即 <code>Kernel::boot_with_config</code> 和 <code>oeh run</code> 的执行过程。</figcaption>
+  </figure>
+  <p><code>Kernel::boot</code> 接收行和一个解析器（resolver）。默认解析器是 <code>find_factory</code>。<code>boot_with</code> 接收自定义解析器，测试用的就是它。<code>boot_with_config</code> 还多接收一个 <code>KernelConfig</code>。启动包含这些步骤：</p>
+  <ol class="steps">
+    <li><div><strong>注册表与队列。</strong>创建服务注册表和带界的操作通道。</div></li>
+    <li><div><strong><code>kernel</code> 服务。</strong>在任何一行加载之前，先注册一个名为 <code>kernel</code> 的服务：一个把操作发往主循环的 <code>KernelHandle</code>。插件从第一次 <code>apply</code> 起就能注入它。它的提供方 id 是保留的哨兵值 <code>FiberId(u32::MAX)</code>，任何真实纤程都不可能取到。</div></li>
+    <li><div><strong>行变纤程。</strong>跳过禁用的行，把其余每一行解析成插件，并以 <code>Pending</code> 加入。</div></li>
+    <li><div><strong>Settle。</strong>调用一次 <code>settle()</code>，每个失败以 error 级别记录，每个 pending 纤程及其缺失的服务以 warn 级别记录。</div></li>
+  </ol>
+  <p>结果是一个 <code>SettleReport</code>，可从 <code>Kernel::report()</code> 取得。它有四个列表：<code>activated</code>、<code>deactivated</code>、<code>failed</code>（键和错误文本）和 <code>pending</code>（键和缺失的服务名）。有纤程失败时，启动并不拒绝返回，由调用方决定怎么办。pending 纤程是正常现象：提供方可能稍后才到，例如来自另一个进程中的插件。</p>
+
+  <h2>主循环与操作队列</h2>
+  <p><code>Kernel::run</code> 消耗内核并循环，直到收到 <code>Op::Shutdown</code>。进入时它先发布一次当前纤程状态。每次迭代等待两件事：下一个操作，以及背压报告的计时器。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Op</th><th>循环的处理</th></tr></thead>
+    <tbody>
+      <tr><td><code>Emit(draft)</code></td><td>把事件追加到世界日志。</td></tr>
+      <tr><td><code>IngestFrame</code></td><td>按流 id 把一帧写入帧存储。</td></tr>
+      <tr><td><code>AddFiber</code></td><td>把插件作为纤程加入，执行 settle，发布状态，并以 <code>FiberAdded</code>（id、状态、错误）回复。另一个进程里的插件就是这样成为纤程的。</td></tr>
+      <tr><td><code>DisposeFiber</code></td><td>dispose 该纤程，执行 settle，发布状态，清理旧的 disposed 行；若给了回复通道则回复。</td></tr>
+      <tr><td><code>Shutdown</code></td><td>退出循环。</td></tr>
+    </tbody>
+  </table></div>
+  <p>对每个操作，循环都会重新查找世界日志和帧存储。启动之后才到来的服务立即生效。若服务仍然不存在，循环记录一条警告并丢弃该操作。</p>
+  <h3>带界队列、Busy 与 Gone</h3>
+  <p>队列容纳 <code>KernelConfig::op_queue</code> 个操作，默认是 <code>4096</code>。<code>KernelHandle::send</code> 从不阻塞。它使用 <code>try_send</code>，并返回两种错误之一。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>错误</th><th>含义</th><th>调用方应当</th></tr></thead>
+    <tbody>
+      <tr><td><code>Busy</code></td><td>队列此刻已满。</td><td>稍后重试。代码在 <code>oeh-rpc</code> 中约定 3 次，每次间隔 10 ms。</td></tr>
+      <tr><td><code>Gone</code></td><td>通道已关闭，说明内核已停止。</td><td>放弃。重试没有用。</td></tr>
+    </tbody>
+  </table></div>
+  <p>没被接受的操作等于没有发生，调用方必须把它当作失败。每次 <code>Busy</code> 会让一个共享计数器加一。每隔 <code>backpressure_report_ms</code>（默认 1000），循环把计数器取出并清零；若取出的值大于零，就追加一条 <code>health/op_backpressure</code> 事件，载荷为 <code>{"dropped": n}</code>，来源是 <code>kernel</code>，显著度为 200。这个数字统计的是被拒绝的发送，而不是丢失的操作，因为重试成功的发送也已经计过一次。若还没有世界日志，计数会留到下一个周期。关机时会再做最后一次报告。测试 <code>a_full_op_queue_reports_busy_and_logs_backpressure</code> 位于 <code>kernel_ops.rs</code>，检查了这一点。</p>
+  <h3>插件状态事件</h3>
+  <p>每次变化之后，内核对每个状态与上次所通告状态不同的纤程，追加一条 <code>plugin/state</code> 事件。载荷包含 <code>fiber_id</code>、<code>plugin</code>、<code>state</code> 和 <code>error</code>，来源是 <code>kernel</code>，显著度为 60。消费方应以 <code>fiber_id</code> 为键，因为两个纤程可能共用同一个 <code>plugin</code> 名。纤程树最多保留 32 个 disposed 行（<code>FiberTree::MAX_DISPOSED_ROWS</code>），在状态通告之后清理。</p>
+
+  <h2>帧与事件的直通路径</h2>
+  <p>操作用于低速率的控制路径。<code>KernelHandle</code> 的代码注释（在 <code>op.rs</code> 中）写明，生产环境中帧和事件不经过队列。远程客户端的 <code>event/emit</code> 直接追加到世界日志。共享内存的帧入口和内置的 <code>mock-stream</code> 插件直接写入帧存储。设置队列上限，是为了让将来经由 <code>Op::IngestFrame</code> 的高速率来源不会让内存无限增长。对这种情况，<code>Busy</code> 丢弃最新一帧就是预期行为。</p>
+  <p>数据面本身（帧存储、世界日志、状态注册表、观测与唤醒策略）见<a href="world-log.zh.html">世界日志与观测</a>。</p>
+
+  <h2>时钟</h2>
+  <p><code>Clock</code> trait 定义在 <code>crates/oeh-kernel/src/clock.rs</code> 中，只有一个方法 <code>now_ns()</code>：自内核启动以来的单调时间，单位纳秒。<code>clock</code> 插件提供一个 <code>MonotonicClock</code>，包在 <code>ClockService</code> 里，因为 trait 对象无法从注册表中向下转型。<code>ManualClock</code> 是另一个实现，由测试手动推进。世界日志、帧存储、状态注册表和 <code>brains</code> 插件都注入 <code>clock</code>，所以它们共用同一个时间源。</p>
+
+  <h2>会话日志</h2>
+  <p>会话日志不是插件。它属于 <code>brains</code> 服务：<code>Brains::attach</code> 为每个接入的脑（brain）打开一个 <code>SessionLog</code>。它通过 <code>SessionEntry</code> 记录，如 <code>Attached</code>、<code>TurnStart</code>、<code>Observation</code>、<code>Proposal</code>、<code>Outcome</code>、<code>Say</code>、<code>ToolCall</code> 和 <code>ToolResult</code>，记下这个脑看到了什么、做了什么。每个脑得到一个文件 <code>{brain_id}.session.jsonl</code>。</p>
+  <ul>
+    <li><strong>位置。</strong>有持久化的世界日志时，文件放在世界日志运行目录下的 <code>sessions/</code>。没有时，放在 <code>session_dir</code> 配置（属于 <code>brains</code> 行，默认 <code>./logs/sessions</code>）所指目录下的 <code>run-&lt;ms&gt;</code> 文件夹中。</li>
+    <li><strong>写入不阻塞。</strong><code>record</code> 序列化条目，并对一个容量为 1024 行的队列做 <code>try_send</code>。一个写入线程独占文件，每 16 行或空闲 50 ms 后刷盘。</li>
+    <li><strong>过载。</strong>队列满时，新的一行被丢弃并计数。保留下来的行仍保持顺序，但文件里可能有缺口，所以读取方必须用 <code>call_id</code> 把工具调用与其结果配对。</li>
+    <li><strong>关机。</strong>内核在 dispose 纤程之前先刷新会话日志，总预算为一秒。</li>
+  </ul>
+
+  <h2>开发配置档的内置插件</h2>
+  <p><code>crates/oeh-kernel/src/builtin/</code> 目录里是不需要机器人的插件。它们封装了内核自己的数据面类型，让配置档能在笔记本上装配出一个可工作的内核。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Id</th><th>注入</th><th>提供</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td><code>clock</code></td><td></td><td><code>clock</code></td><td>单调时间源。</td></tr>
+      <tr><td><code>world-log</code></td><td><code>clock</code></td><td><code>world-log</code></td><td>事件日志。设置 <code>dir</code> 后，每次启动在新的 <code>run-&lt;ms&gt;</code> 文件夹里写 JSON Lines 分段。默认值：<code>segment_mb</code> 为 64，<code>retain</code> 为 4096。</td></tr>
+      <tr><td><code>frame-store</code></td><td><code>clock</code></td><td><code>frame-store</code></td><td>帧环。配置项 <code>window_s</code>，默认 2.0。</td></tr>
+      <tr><td><code>state-registry</code></td><td><code>clock</code></td><td><code>state</code></td><td>状态注册表。</td></tr>
+      <tr><td><code>robot-fsm</code></td><td><code>world-log</code>, <code>state</code></td><td><code>fsm</code></td><td>机器人状态机。</td></tr>
+      <tr><td><code>mock-stream</code></td><td><code>frame-store</code></td><td></td><td>按 <code>hz</code> 推送合成帧，内容是计数器或带类型的 <code>lowstate</code> 载荷。若 <code>hz</code> 不是有限数或小于 1/3600，则拒绝。</td></tr>
+      <tr><td><code>frame-counter</code></td><td><code>frame-store</code>, <code>world-log</code></td><td></td><td>统计某个流的帧数，追加 <code>health/frame_count</code>，间隔为 <code>period_ms</code>（默认 1000）。</td></tr>
+      <tr><td><code>brains</code></td><td><code>clock</code>, <code>world-log</code>, <code>state</code></td><td><code>brains</code></td><td>脑的宿主。<code>turn_timeout_ms</code> 默认为 30000，设为 0 则关闭超时。</td></tr>
+      <tr><td><code>mock-brain</code></td><td><code>brains</code>, <code>world-log</code></td><td></td><td>不带模型的脑。它把每个回合记成一个事件，然后结束回合。设置 <code>propose_on_wake</code> 后，它还会提交一个固定的提案。</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>dev-mock</code> 配置包在这些之外，又加入了来自其他 crate 的插件：三个提炼器、<code>admission</code>、<code>approval-auto</code>、<code>mock-executor</code> 和八条规则。它的 <code>mock-brain</code> 行指定了唤醒策略文件 <code>wake/fast.yaml</code>，路径相对于进程的工作目录。有 <code>mock-stream</code> 发送合成帧、又没有真实客户端时，开发配置档能在没有硬件的情况下，走通从帧到获准提案的整条路径。</p>
+
+  <h2><code>oeh run</code> 做了什么</h2>
+  <p><code>oeh</code> 二进制对应 <code>crates/oeh-cli/src/main.rs</code>。它的子命令有 <code>run</code>、<code>plugins</code>、<code>log replay</code> 和 <code>rpc call|tail</code>。日志写到 stderr，默认级别为 info。<code>run</code> 接受下列标志。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>标志</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td><code>--profile PATH</code></td><td>必填。配置档文件。</td></tr>
+      <tr><td><code>--bundles-dir PATH</code></td><td>读取配置包的目录。默认 <code>bundles</code>。</td></tr>
+      <tr><td><code>--patch PATH</code></td><td>额外的补丁文件。可重复。</td></tr>
+      <tr><td><code>--for SECONDS</code></td><td>运行指定时长后关机。必须是 0 到 1e7 之间的有限数。不带它时，内核一直运行到 Ctrl-C。</td></tr>
+      <tr><td><code>--rpc-stdio</code></td><td>强制 <code>rpc-server</code> 行使用 stdio，并关闭它的套接字和 WebSocket。若配置档里没有这样的行，则报错。</td></tr>
+    </tbody>
+  </table></div>
+  <ol class="steps">
+    <li><div><strong>配置档路径。</strong>若未设置 <code>OEH_PROFILE</code>，就把它设为配置档的绝对路径，这样无论进程怎样启动，插件中的相对路径都解析得一样。</div></li>
+    <li><div><strong>行。</strong><code>load_profile</code> 依次叠加配置包、配置档自带的补丁、存在时的 <code>$OEH_HOME/patch.yaml</code>，再叠加每个 <code>--patch</code> 文件。最后，若给了 <code>--rpc-stdio</code>，就改写对应的行。</div></li>
+    <li><div><strong>启动。</strong><code>Kernel::boot(rows)</code> 按上文所述运行。命令为每个纤程打印一行，含键和状态。<code>FAILED</code> 和 <code>PENDING</code> 行输出到 stderr。启用 stdio RPC 时，表格也输出到 stderr，因为 stdout 要传输协议数据。</div></li>
+    <li><div><strong>失败即关闭。</strong>若有纤程失败，命令仍会运行内核循环，但只为给它发一个关机操作，让 active 的插件撤销各自的效果。然后以错误退出。pending 纤程不会让它停下。</div></li>
+    <li><div><strong>运行。</strong>否则它启动 <code>Kernel::run</code>，然后等待 <code>--for</code> 指定的秒数或 Ctrl-C。</div></li>
+    <li><div><strong>停止。</strong>它发送 <code>Op::Shutdown</code>，队列已满时每隔 10 ms 重试，最多 50 次。随后循环刷新世界日志，最多用 2 秒排空脑的路由，刷新会话日志，按逆序 dispose 所有纤程，再刷新一次世界日志。命令打印 <code>kernel stopped</code>。</div></li>
+  </ol>
+  <p>启动 mock 配置档的典型做法是直接给出配置档路径，例如 <code>oeh run --profile profiles/dev-mock.yaml --for 5</code>。其他进程通过<a href="protocol.zh.html">边界协议</a>访问运行中的内核。</p>
+
+  <h2 id="profiles">配置档与补丁</h2>
+  <p>配置档是一个小型 YAML 文件，即 <code>ProfileFile</code>，定义在 <code>crates/oeh-kernel/src/profile.rs</code> 中，有两个键。<code>bundles</code> 列出配置包文件，每个文件是一个简单的行列表。<code>patch</code> 是作用于合并后列表的一组编辑。内核从不直接读取配置档：交给它的是最终的行列表。</p>
+  <ol class="steps">
+    <li><div><strong>按顺序加载配置包。</strong>每个指定配置包的行依次追加到同一个列表。配置包在 <code>--bundles-dir</code> 给出的目录中查找，默认是 <code>bundles</code>。</div></li>
+    <li><div><strong>配置档自带的补丁。</strong>每条编辑是一个 <code>PatchOp</code>。<code>insert</code> 添加行。另一种形式按 <code>id</code> 指名一行，并替换它的 <code>config</code>、<code>disabled</code> 标志，或两者。</div></li>
+    <li><div><strong>主目录补丁。</strong>接着应用 <code>patch.yaml</code>，它位于环境变量 <code>OEH_HOME</code> 所指的目录中，前提是该变量已设置且文件存在。</div></li>
+    <li><div><strong>额外补丁文件。</strong>用 <code>--patch</code> 传入的文件最后应用，顺序与给出的顺序一致。</div></li>
+  </ol>
+  <p>替换型的编辑先按键查找行：行有 <code>name</code> 就用 name，否则用 <code>id</code>；找不到再退回到按 <code>id</code> 匹配。没有匹配任何行的编辑会报错。匹配到多行的也一样：错误信息要求给该行一个唯一的 <code>name</code>。</p>
+  <p><code>bundles/</code> 和 <code>profiles/</code> 中共有八个配置包和十个配置档。<code>dev-*</code> 配置档不需要机器人。<code>dev-mock</code> 把一切放在一个进程里，使用上文所述的 mock 流、脑和执行器。<code>dev-mock-rpc</code> 打开边界套接字，让脑、插件和审批方在其他进程中运行。<code>dev-adapter</code> 把机器人一侧也移了出去，交给一个适配器进程，由它登记自己的流和能力。<code>dev-native</code> 把 mock 脑换成两个脚本化的原生脑，并加入预测器。<code>g1-*</code> 配置档面向一种人形平台，带有 mock、仿真和真实三种后端；真实后端把 <code>rule-run-mode</code> 设为 <code>confirm</code>，因此每个运动提案都需要人来审批。</p>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="o" href="world-log.zh.html"><b>世界日志与观测</b><span>内核承载的数据面。</span></a>
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>判定提案的那些插件。</span></a>
+    <a class="s" href="protocol.zh.html"><b>边界协议与 SDK</b><span>其他进程如何接入。</span></a>
+    <a class="s" href="brains.zh.html"><b>脑的契约与原生循环</b><span>内核之上承载的算法。</span></a>
+    <a class="s" href="adapters.zh.html"><b>适配器与能力</b><span>内核之下接入的本体。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World log and observations</title>
+<meta name="claude:search" content="The kernel's data plane in OpenEmbodied Harness, from a sensor frame to what a brain is shown. Covers the frame store and its shared-memory channel, world events and the on-disk world log, the session log, the state registry and robot state machine, distillers, the predictor slot, per-brain cursors, the wake policy and how an observation is built. Part of the OEH Atlas documentation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="world-log.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="control">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Governance</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="world-log.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Governance &#183; the record</span>
+  <h1>World log and observations</h1>
+  <p class="lede">The kernel turns a stream of raw sensor samples into a short, ordered account of what changed, and hands each brain only the part it has not yet seen. Frames are held briefly, distillers reduce them to state and events, the world log keeps the events, and a per-brain cursor and wake policy decide when a brain is woken and what it is shown.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-kernel/src/</code><code>crates/oeh-proto/src/event.rs</code><code>crates/oeh-proto/src/frame.rs</code><code>crates/oeh-distill/src/</code><code>crates/oeh-predict/src/</code><code>crates/oeh-rpc/src/frames.rs</code><code>wake/</code></div>
+
+  <h2>From a frame to an observation</h2>
+  <p>Two kinds of record move through the data plane. A <em>frame</em> is one high-rate sample from one stream. An <em>event</em> is one entry in the world log. Raw frames never enter the log: an event that depends on a frame carries a reference to it (<code>FrameRef</code>: stream id, frame sequence number, kernel time).</p>
+  <figure>
+    <svg viewBox="0 0 880 400" role="img" aria-label="Frames flow from a sensor plugin through a shared-memory channel into the frame store, then to distillers. Distillers write state to the state registry and events to the world log. The world log feeds a per-brain cursor and wake policy; the policy and the state registry feed the observation builder, which delivers an observation to the brain.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-surfaces) 12%, var(--surface));stroke:var(--l-surfaces)">
+        <rect x="20" y="40" width="140" height="50" rx="8"/>
+      </g>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-kernel)">
+        <rect x="220" y="40" width="160" height="50" rx="8"/><rect x="440" y="40" width="140" height="50" rx="8"/>
+        <rect x="640" y="40" width="220" height="50" rx="8"/>
+        <rect x="610" y="170" width="130" height="50" rx="8"/><rect x="770" y="170" width="100" height="50" rx="8"/>
+        <rect x="580" y="300" width="280" height="60" rx="8"/><rect x="260" y="300" width="180" height="60" rx="8"/>
+      </g>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)">
+        <rect x="20" y="300" width="160" height="60" rx="8"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="90" y="62" font-weight="600">Sensor plugin</text><text x="90" y="79" font-size="11">own process</text>
+        <text x="300" y="62" font-weight="600">Shared memory</text><text x="300" y="79" font-size="11">iceoryx2 channel</text>
+        <text x="510" y="62" font-weight="600">Frame store</text><text x="510" y="79" font-size="11">one ring per stream</text>
+        <text x="750" y="62" font-weight="600">Distillers</text><text x="750" y="79" font-size="11">frames to state and events</text>
+        <text x="675" y="192" font-weight="600">State registry</text><text x="675" y="209" font-size="11">latest value per key</text>
+        <text x="820" y="192" font-weight="600">World log</text><text x="820" y="209" font-size="11">ordered events</text>
+        <text x="720" y="326" font-weight="600">Cursor + wake policy</text><text x="720" y="344" font-size="11">ignore, accumulate, wake, steer, interrupt</text>
+        <text x="350" y="326" font-weight="600">Observation</text><text x="350" y="344" font-size="11">events, state, wake reason</text>
+        <text x="100" y="326" font-weight="600">Brain</text><text x="100" y="344" font-size="11">one per cursor</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M160 65H218"/><path d="M380 65H438"/><path d="M580 65H638"/>
+        <path d="M675 90V168"/><path d="M820 90V168"/>
+        <path d="M820 220V298"/>
+        <path d="M610 195H350V298"/>
+        <path d="M580 330H442"/><path d="M260 330H182"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="189" y="57" text-anchor="middle">bytes</text>
+        <text x="409" y="57" text-anchor="middle">ingest</text>
+        <text x="609" y="57" text-anchor="middle">push</text>
+        <text x="683" y="135">set_many</text>
+        <text x="828" y="135">append</text>
+        <text x="818" y="262" text-anchor="end">events past cursor</text>
+        <text x="480" y="187" text-anchor="middle">state snapshot</text>
+        <text x="511" y="322" text-anchor="middle">wake reason</text>
+        <text x="221" y="322" text-anchor="middle">turn</text>
+      </g>
+      <text x="440" y="392" font-size="12" text-anchor="middle" fill="currentColor">Plugins can also write events directly with event/emit. The cursor moves only when an observation is built.</text>
+    </svg>
+    <figcaption>The data plane for one brain. A sensor stream runs along the top, distilled facts go down to the state registry and the world log, and the brain's cursor and wake policy decide when the observation at the bottom is built.</figcaption>
+  </figure>
+
+  <h2>Frame store</h2>
+  <p><code>FrameStore</code> (<code>crates/oeh-kernel/src/frame_store.rs</code>) keeps a short history of each stream. A plugin declares a stream with a <code>StreamSpec</code>: stream id, schema name, <code>nominal_hz</code> and a tier of <code>small</code> or <code>large</code>. The store keeps one ring buffer per stream plus a separate register for the latest frame.</p>
+  <ul>
+    <li><strong>Capacity.</strong> <code>ceil(nominal_hz &times; window_s)</code>, clamped to between 8 and 65,536 frames. <code>window_s</code> is the <code>frame-store</code> plugin's setting and defaults to 2.0 s, so a 500 Hz stream holds 1,000 frames. The upper clamp (<code>MAX_RING_FRAMES</code>) exists because <code>nominal_hz</code> is declared by the plugin, not measured. A <code>NaN</code> lands on the lower bound.</li>
+    <li><strong>Ingest.</strong> Each frame gets a per-stream <code>frame_seq</code> starting at 1 and a <code>t_kernel</code> read from the kernel clock inside the store's lock, so a higher sequence number never has an earlier time. When the ring is full the oldest frame is dropped; the latest register is unaffected. A frame has an optional <code>t_source</code> too.</li>
+    <li><strong>Lookup.</strong> <code>latest(stream)</code> returns the newest frame. <code>get(FrameRef)</code> finds a frame by sequence number in the ring and returns nothing once it has been evicted.</li>
+    <li><strong>Subscribers.</strong> A callback registered with <code>subscribe</code> runs synchronously on the thread that ingests the frame, so it must be bounded and must not block. A subscription may be made before the stream exists and attaches at registration.</li>
+    <li><strong>Re-registration.</strong> Unregistering a stream drops its ring but remembers its last <code>frame_seq</code>. Registering it again continues from there, so an old <code>FrameRef</code> cannot collide with a new frame.</li>
+  </ul>
+  <h3>How frame bytes travel</h3>
+  <p>Frames do not go through JSON-RPC. The boundary protocol only names a channel, in the result of <code>plugin/register</code> or <code>stream/subscribe</code>. The bytes pass through an iceoryx2 shared-memory service called <code>oeh/&lt;run_tag&gt;/&lt;stream_id&gt;</code>, with a companion event service named by adding <code>/ev</code>. <code>crates/oeh-rpc/src/frames.rs</code> runs the two directions.</p>
+  <ul>
+    <li><strong>Ingress.</strong> For a stream published by a remote plugin the kernel starts one thread that polls the channel every 5 ms, backing off to 50 ms when idle, and calls <code>FrameStore::ingest</code> for each sample. From the store down, the frame is the same as one from an in-process driver.</li>
+    <li><strong>Egress.</strong> For a locally produced stream that an outside process wants, the kernel subscribes to the store, queues frames in a bounded queue of 64 and publishes them. A full queue drops the frame and counts it, and the kernel writes at most one <code>health/frame_egress_drop</code> event per stream per second.</li>
+    <li><strong>One direction per stream.</strong> A stream with a remote publisher never gets an egress, which would feed the kernel's own output back into its ingress.</li>
+    <li><strong>Limits.</strong> The per-frame byte cap is the <code>frames.max_bytes</code> setting; an egress frame larger than that is dropped before it is queued.</li>
+  </ul>
+
+  <h2>World events and the world log</h2>
+  <p>A <code>WorldEvent</code> (<code>crates/oeh-proto/src/event.rs</code>) has a <code>seq</code>, a <code>t_kernel</code>, a <code>kind</code>, a <code>source</code>, optional <code>frame_refs</code>, a <code>salience</code> from 0 to 255, an optional <code>collapse_key</code> and <code>trace_id</code>, a JSON <code>payload</code>, and a <code>required</code> flag that defaults to true. A producer builds an <code>EventDraft</code> without <code>seq</code> and <code>t_kernel</code>. <code>WorldLog::append</code> assigns both: sequence numbers are contiguous from 1, and the time is read from the kernel clock inside the log's lock, so the two always agree on order. Over the boundary, <code>event/emit</code> sets the source to <code>rpc:&lt;connection name&gt;</code> whatever the caller sends, and uses salience 100 when none is given.</p>
+  <h3>Kind prefixes</h3>
+  <p>A kind is <code>&lt;prefix&gt;/&lt;name&gt;</code>. <code>EventKind::new</code> rejects any prefix outside <code>EVENT_PREFIXES</code>, which has eight entries.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Prefix</th><th>What the family records</th><th>Examples in the code</th></tr></thead>
+    <tbody>
+      <tr><td><code>obs/</code></td><td>What the world looks like: facts that distillers and perception plugins observe.</td><td><code>obs/person</code>, <code>obs/obstacle</code>, <code>obs/surprise</code></td></tr>
+      <tr><td><code>act/</code></td><td>The bookkeeping of one proposal, from proposal to result. Written by admission.</td><td><code>act/proposed</code>, <code>act/refused</code>, <code>act/result</code></td></tr>
+      <tr><td><code>safety/</code></td><td>Emergency stops, state machine transitions, lost adapters, refused connections, tamper attempts.</td><td><code>safety/estop</code>, <code>safety/fsm</code></td></tr>
+      <tr><td><code>health/</code></td><td>Liveness and loss: stale streams, dropped frames, back-pressure, distiller errors.</td><td><code>health/stale</code>, <code>health/frame_egress_drop</code></td></tr>
+      <tr><td><code>brain/</code></td><td>Brain lifecycle and brain-to-brain traffic, written by the kernel and by brains.</td><td><code>brain/attach</code>, <code>brain/turn_start</code>, <code>brain/wake</code></td></tr>
+      <tr><td><code>plugin/</code></td><td>The fiber state machine of plugins.</td><td><code>plugin/state</code></td></tr>
+      <tr><td><code>capability/</code></td><td>Changes to the capability surface itself, such as an adapter taking over a built-in capability.</td><td><code>capability/overridden</code>, <code>capability/restored</code></td></tr>
+      <tr><td><code>patch/</code></td><td>No kernel code writes this family. The only kind in the code is <code>patch/apply</code>, which clients may emit.</td><td><code>patch/apply</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Some kinds belong to the kernel. <code>event/emit</code> refuses every <code>act/</code> and <code>capability/</code> kind, and <code>safety/fsm</code>, <code>safety/tamper_attempt</code>, <code>safety/adapter_lost</code> and <code>safety/auth_refused</code>, because other subsystems judge by them. <code>safety/estop</code> stays writable, since an external stop button is an ordinary client.</p>
+  <h3>Memory ring and disk segments</h3>
+  <ul>
+    <li><strong>Memory.</strong> The log keeps the newest <code>retain</code> events in memory, 4,096 by default. <code>WorldLog::since(seq)</code> returns events after a sequence number, and returns a <code>CursorTooOld</code> error when the request reaches back past the oldest retained event, so a reader cannot silently miss events.</li>
+    <li><strong>Disk.</strong> If the <code>world-log</code> plugin is given a <code>dir</code>, each boot writes a new <code>run-&lt;boot time in ms&gt;/</code> subdirectory of JSON-lines segments named <code>seg-&lt;first seq, 12 digits&gt;.jsonl</code>. A new segment starts after 64 MB by default (<code>segment_mb</code>). Segment files are created new, never appended to, and directories are made private (mode 0700). Without a <code>dir</code> the log is memory only.</li>
+    <li><strong>Observers.</strong> <code>observe</code> registers a callback that runs on the appending thread after the lock is released. Distillers and the brain router use it.</li>
+    <li><strong>Write failure.</strong> The in-memory append is the commit point. If the disk sink fails, the event is still committed and delivered, the failure is counted (<code>sink_errors</code>) and a warning is logged. The append does not return an error.</li>
+    <li><strong>Reading back.</strong> <code>read_segments</code> rebuilds a whole run and checks that sequence numbers run from 1 without a gap. A line that does not parse is skipped if its <code>required</code> flag is false and is an error if true. <code>read_segments_after</code> serves one page for <code>log/replay</code>, skipping whole segments before the cursor by their file names, and does not check continuity. With no run given, the newest run directory that holds a segment is used.</li>
+  </ul>
+
+  <h2>Session log</h2>
+  <p>The session log is separate from the world log. The world log is one shared record of the world; a <code>SessionLog</code> (<code>session_log.rs</code>) is one file per attached brain, <code>&lt;brain_id&gt;.session.jsonl</code>, recording what that brain was shown and what it did. It sits in a <code>sessions/</code> directory inside the world log's run directory, or under <code>./logs/sessions/run-&lt;ms&gt;</code> when the world log has no directory.</p>
+  <ul>
+    <li><strong>Entries.</strong> <code>Attached</code>, <code>TurnStart</code>, <code>Observation</code>, <code>Steer</code>, <code>Interrupt</code>, <code>TurnEnd</code>, <code>Proposal</code>, <code>Outcome</code>, <code>Say</code>, <code>AskHuman</code>, <code>ModelOutput</code>, <code>ToolCall</code> and <code>ToolResult</code>. Each observation entry carries its <code>source_seq_range</code>, which ties it back to the world log.</li>
+    <li><strong>Writing.</strong> <code>record</code> serialises a line and hands it to a writer thread through a bounded queue of 1,024 lines, so a slow disk never stalls event routing. When the queue is full the new line is dropped and counted (<code>dropped()</code>). The kept lines stay in order but may have gaps, so a reader pairs tool calls with results by <code>call_id</code> and treats an unmatched one as a missing line.</li>
+    <li><strong>Flushing.</strong> The writer flushes every 16 lines or after 50 ms idle. <code>Brains::flush_sessions</code> drains all logs within one shared budget at shutdown.</li>
+  </ul>
+
+  <h2>State and the robot state machine</h2>
+  <p><code>StateRegistry</code> (<code>state.rs</code>) holds the latest value of each named fact. An entry is a <code>StateEntry</code>: a JSON <code>value</code>, the <code>t_kernel</code> at which it was written, and the <code>source</code> that wrote it. Distillers write; observation building and admission rules read. <code>age_ns</code> and <code>snapshot_entries</code> let a reader judge how old a value is.</p>
+  <p><code>set_many</code> writes several keys under one lock with one timestamp. Related values need this: a reader that takes a snapshot between two separate writes would see, for example, <code>person_near</code> set while <code>nearest_person_m</code> still held the previous frame's value.</p>
+  <p><code>RobotFsm</code> (<code>fsm.rs</code>) is a seven-state safety machine: <code>BOOT</code>, <code>STANDING</code>, <code>ENGAGED</code>, <code>ACTING</code>, <code>EMERGENCY_STOP</code>, <code>FAULT</code> and <code>RECOVERING</code>. The legal moves are:</p>
+  <ul>
+    <li><code>BOOT</code> to <code>STANDING</code>; <code>STANDING</code> to <code>ENGAGED</code> to <code>ACTING</code> and back to <code>STANDING</code>; <code>ENGAGED</code> straight back to <code>STANDING</code>.</li>
+    <li>Any state to <code>FAULT</code>, and any state except <code>EMERGENCY_STOP</code> to <code>EMERGENCY_STOP</code>.</li>
+    <li><code>EMERGENCY_STOP</code> or <code>FAULT</code> to <code>RECOVERING</code>, then <code>RECOVERING</code> to <code>STANDING</code>.</li>
+  </ul>
+  <p>Motion is allowed in <code>STANDING</code>, <code>ENGAGED</code> and <code>ACTING</code>. A transition is atomic: it changes the state, writes the <code>fsm</code> key in the registry, and appends a <code>safety/fsm</code> event (salience 230, collapse key <code>fsm</code>) with the old state, new state and reason. An illegal move returns an error and writes nothing. The initial <code>BOOT</code> writes the register but no event.</p>
+
+  <h2>Distillers</h2>
+  <p>A distiller is a kernel plugin that turns raw material into the state and events that brains and rules use. It subscribes to a frame stream, a kind of event, or a timer. It writes state through <code>set_many</code> and appends events with a salience and collapse key. Where it signals a change it fires on the edge, not on every sample, so the log does not fill with repeats. <code>crates/oeh-distill</code> registers eleven.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Plugin id</th><th>Reads</th><th>Produces</th></tr></thead>
+    <tbody>
+      <tr><td><code>distill-ground</code></td><td><code>obs/detections</code> events</td><td>State <code>nearest_person_m</code>, <code>nearest_obstacle_m</code>, <code>person_near</code>, <code>obstacle_near</code>, <code>clear_path</code>. Events <code>obs/person</code>, <code>obs/obstacle</code>, <code>obs/clear_path</code> when a flag flips. Default thresholds 0.8 m, 0.6 m, with 0.1 m hysteresis.</td></tr>
+      <tr><td><code>distill-watchdog</code></td><td>The frame store, on a timer (50 ms)</td><td>State <code>age_s.&lt;stream&gt;</code>, <code>fresh.&lt;stream&gt;</code>, <code>last_frame_t_kernel.&lt;stream&gt;</code> for each configured stream. A <code>health/stale</code> event when a stream becomes stale or fresh.</td></tr>
+      <tr><td><code>distill-fsm</code></td><td>The <code>lowstate</code> stream, <code>health/stale</code></td><td>State <code>gravity_proj_z</code>, <code>rl_policy_active</code>. Drives <code>BOOT</code> to <code>STANDING</code>, <code>EMERGENCY_STOP</code> on tipping, <code>FAULT</code> on a stale stream and the return from a <code>FAULT</code> it raised itself.</td></tr>
+      <tr><td><code>distill-estop</code></td><td>A flag file, on a timer (50 ms)</td><td>State <code>estop</code>. A <code>safety/estop</code> event on each change of the flag.</td></tr>
+      <tr><td><code>distill-surprise</code></td><td>State, plus a predictor, on a timer (100 ms)</td><td>An <code>obs/surprise</code> event when the predicted obstacle distance or gravity projection differs from the actual by more than 0.3.</td></tr>
+      <tr><td><code>distill-sim-ready</code></td><td><code>obs/sim_policy_ready</code> events</td><td>State <code>sim.benchmark</code>, <code>sim.episode_id</code>, <code>sim.observation_sha256</code>, and a <code>BOOT</code> to <code>STANDING</code> move once a simulated episode is reset and its policy is connected.</td></tr>
+      <tr><td><code>distill-arx-ledger</code>, <code>distill-hold</code>, <code>distill-budget</code>, <code>distill-native</code>, <code>distill-placement</code></td><td>Events from the ARX-X5 manipulation route</td><td>Per-arm state for gripper and hold, then <code>obs/grasp_empty</code>, <code>obs/hold_slip</code>, <code>health/native_budget</code>, <code>safety/native_terminal</code>, <code>obs/placement_verified</code> and <code>obs/placement_failed</code>. <code>distill-arx-ledger</code> also drives <code>BOOT</code> to <code>STANDING</code> on that route.</td></tr>
+    </tbody>
+  </table></div>
+  <p>A parse failure inside a distiller is reported as a sampled <code>health/distiller_error</code> event, not one per bad sample. A distiller that sees a stream with the wrong schema ignores it, so the safety machine never acts on misread bytes.</p>
+
+  <h2>Predictor slot</h2>
+  <p><code>crates/oeh-predict</code> defines the <code>Predictor</code> trait: given a <code>StateRef</code> (gravity projection, nearest obstacle and person distance, current velocity command), a list of <code>ActionStep</code> velocity segments and a horizon, it returns predicted states with an uncertainty for each. The slot is a service named <code>predictor</code>; distillers and rules read it and know nothing of the implementation. The shipped one, <code>predict-kinematic</code>, extrapolates the current command at constant speed in steps of 0.1 s and assumes any obstacle is straight ahead, which overestimates risk. It refuses to compute more than 10,000 steps. A learned model fills the slot through the same trait.</p>
+
+  <h2>Cursors and the wake policy</h2>
+  <p>Brains are attached to <code>Brains</code> (<code>brains.rs</code>). Each one has a <code>BrainCursor</code>: the sequence number up to which it has been shown events, plus two numbers for its wake budget. The cursor starts at the last event present when the brain attached and moves forward only when an observation is built for the brain. An event the brain has not seen stays after the cursor, so the next observation includes it.</p>
+  <p>A <code>WakePolicy</code> maps event kinds to one of five <code>WakeAction</code> values. It has a <code>default</code> action (<code>accumulate</code> unless set), a table of <code>rules</code> and a <code>budget</code>. The action for an event is found in order: the exact kind, then <code>&lt;prefix&gt;/*</code>, then the default. There is no other pattern matching. The repository ships policies in <code>wake/</code>: <code>fast.yaml</code>, <code>slow.yaml</code>, and <code>arx.yaml</code> for the ARX-X5 route. A fast brain and a slow brain differ only in policy; for example, <code>fast.yaml</code> steers on <code>obs/surprise</code> and <code>act/refused</code>, and <code>slow.yaml</code> wakes on both.</p>
+  <ul>
+    <li><code>ignore</code> and <code>accumulate</code> never open or alter a turn. <code>ignore</code> also keeps the event out of observations.</li>
+    <li><code>wake</code> starts a turn when the brain is idle.</li>
+    <li><code>steer</code> pushes a fresh observation into a turn that is already running.</li>
+    <li><code>interrupt</code> ends the running turn and starts a new one.</li>
+  </ul>
+  <p>What each action does depends on the brain's state at that moment:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Action</th><th>Brain idle</th><th>Turn running</th><th>Counts against the budget</th></tr></thead>
+    <tbody>
+      <tr><td><code>ignore</code></td><td>Nothing; event dropped from observations</td><td>Same</td><td>No</td></tr>
+      <tr><td><code>accumulate</code></td><td>Nothing; event waits after the cursor</td><td>Same</td><td>No</td></tr>
+      <tr><td><code>wake</code></td><td>Starts a turn now</td><td>Latched; a turn starts when the current one ends, unless the cursor has already passed the event</td><td>Yes, both ways</td></tr>
+      <tr><td><code>steer</code></td><td>Acts as wake: starts a turn</td><td>Delivers an observation into the running turn</td><td>Only when it starts a turn</td></tr>
+      <tr><td><code>interrupt</code></td><td>Starts a turn</td><td>Calls the brain's interrupt, closes the turn as <code>interrupted</code>, starts a new one</td><td>Never limited, but the new turn is counted</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Budget</h3>
+  <p>The budget limits how often a brain opens turns. Its defaults are <code>max_consecutive_wakes: 3</code> and <code>min_interval_ms: 500</code>. A turn may open only if fewer than the maximum consecutive wakes have happened and the minimum interval has passed since the last. The streak resets when a turn ends and the interval has already elapsed. An event the budget blocks is treated as <code>accumulate</code>: it stays in the log, the cursor does not move, and the kernel appends <code>brain/wake</code> with <code>suppressed: true</code>, once per event. The shipped policies set the interval to 500 ms (<code>fast.yaml</code>), 5,000 ms with two wakes (<code>slow.yaml</code>) and 1,000 ms (<code>arx.yaml</code>).</p>
+  <h3>Directed commands and loop guards</h3>
+  <ul>
+    <li><code>Brains::steer</code>, <code>interrupt</code> and <code>inject</code> write <code>brain/steer</code>, <code>brain/interrupt</code> and <code>brain/inject</code> events with source <code>brains</code>. These skip the policy and the budget and go to the named brain. An event with the same kind from any other source is treated as an ordinary event, so a client cannot forge one. The text of an inject is capped at 4,096 bytes.</li>
+    <li>Kernel bookkeeping events (<code>brain/attach</code>, <code>cursor</code>, <code>detach</code>, <code>turn_start</code>, <code>turn_end</code>, <code>wake</code>) are never routed to any brain. A brain's own <code>brain/*</code> events that name its own id never wake it.</li>
+    <li>If a brain's cursor falls out of the memory ring, it is moved to the start of the retained window and a <code>brain/cursor</code> event with <code>reset: true</code> records that events were missed.</li>
+  </ul>
+
+  <h2>Building an observation</h2>
+  <p><code>build_observation</code> (<code>observation.rs</code>) folds the events after the cursor, together with a snapshot of the state registry, into one <code>Observation</code>. The default budget is 32 events and 8,192 bytes, set by the <code>observation</code> setting of the <code>brains</code> plugin.</p>
+  <ol class="steps">
+    <li><div><strong>Filter.</strong> Events whose kind the policy maps to <code>ignore</code> are dropped, unless they are directed at this brain.</div></li>
+    <li><div><strong>Merge by key.</strong> Events with the same <code>collapse_key</code> (or the same kind when there is none) become one <code>CollapsedEvent</code>: first and last payload, first and last sequence number, a count, the highest salience, and the frame references of the first and last event.</div></li>
+    <li><div><strong>Order.</strong> By salience, highest first, then by most recent sequence number.</div></li>
+    <li><div><strong>Cap the count.</strong> Cut to the event limit. The event that woke the brain is always kept: if it falls past the cut it replaces the last slot.</div></li>
+    <li><div><strong>Cap the bytes.</strong> While the serialised observation exceeds the byte limit, remove events from the tail, skipping the wake event. If one event remains and it is still too large, the state map is replaced by <code>{"_elided": true, "keys": n}</code>, so a brain can tell that state was left out.</div></li>
+  </ol>
+  <p>The result holds <code>t_kernel</code>, the <code>wake_reason</code> (kind, sequence number, action), the <code>state</code> map, the merged events, <code>source_seq_range</code> (first and last sequence number of the input) and <code>truncated</code>, the number of merged events removed. The range lets the observation be rebuilt from the world log. After the build the cursor advances to the end of that range. The observation is also written to the brain's session log, as <code>Observation</code> for a new turn and <code>Steer</code> for a steer.</p>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="k" href="kernel.html"><b>Kernel assembly</b><span>Plugins, fibers and the main loop.</span></a>
+    <a class="b" href="brains.html"><b>Brain contract and native loop</b><span>What receives the observation.</span></a>
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>Where the act/ events come from.</span></a>
+    <a class="s" href="protocol.html"><b>Boundary protocol and SDK</b><span>event/emit, log/replay and stream channels.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

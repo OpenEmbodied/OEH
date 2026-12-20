@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adapters and capabilities</title>
+<meta name="claude:search" content="How a robot body, a simulator or any device is attached under the OpenEmbodied Harness kernel. Covers what an adapter declares (streams, capabilities, a heartbeat), CapabilitySpec and the Executor contract, parameter validation, the five built-in capabilities and which one an adapter may replace, frames and events, the life of one execution from the adapter's side (accept, heartbeat, result, cancel, lease expiry, disconnect), why a dropped connection and a disposed plugin are the same event, the robot state machine and the emergency stop, and the smallest working adapters in Rust and Python.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="adapters.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Seams</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="adapters.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Seams · the bus below</span>
+  <h1>Adapters and capabilities</h1>
+  <p class="lede">The kernel never speaks a vendor protocol. A body, a simulator or any other device is attached by an adapter: a plugin that publishes the device's streams upward and executes the device's capabilities downward. This page covers what an adapter declares, what it must do while one execution runs, and what the kernel guarantees about it when the adapter stalls, misbehaves or disappears.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-proto/src/manifest.rs</code><code>crates/oeh-proto/src/rpc.rs</code><code>crates/oeh-admission/src/capability.rs</code><code>crates/oeh-admission/src/execution.rs</code><code>crates/oeh-admission/src/builtin/</code><code>crates/oeh-rpc/src/remote.rs</code><code>crates/oeh-rpc/src/handlers/</code><code>crates/oeh-kernel/src/fsm.rs</code><code>crates/oeh-distill/src/</code><code>python/oeh-sdk/oeh_sdk/</code></div>
+
+  <h2>What an adapter declares</h2>
+  <p>To the kernel an adapter is an ordinary plugin and becomes a fiber (see <a href="kernel.html">Kernel assembly</a>). It comes in two forms. An in-process adapter implements the Rust <code>Plugin</code> trait (<code>manifest</code> and <code>apply</code>) and is listed as a row in a profile. An out-of-process adapter calls <code>plugin/register</code> over the boundary (see <a href="protocol.html">Boundary protocol and SDK</a>), and the kernel builds the same kind of fiber from the call. Either way it offers three faces.</p>
+  <figure>
+    <svg viewBox="0 0 880 330" role="img" aria-label="Three columns. On the left the kernel with a frame store, a capability registry and a fiber monitor. In the middle the adapter with three faces: streams, capabilities and health. On the right the bus below. Streams flow up from the bus through the adapter to the frame store; capability execute and cancel flow down from the registry to the adapter and on to the bus; heartbeats flow from the adapter to the fiber monitor.">
+      <defs>
+        <marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="20" y="20" width="200" height="290" rx="12" style="fill:color-mix(in srgb, var(--l-kernel) 8%, var(--surface));stroke:var(--l-kernel)"/>
+        <rect x="440" y="20" width="200" height="290" rx="12" style="fill:color-mix(in srgb, var(--l-seams, var(--l-surfaces)) 10%, var(--surface));stroke:var(--l-seams, var(--l-surfaces))"/>
+        <rect x="740" y="20" width="120" height="290" rx="12" fill="none" stroke="currentColor" stroke-dasharray="4 4"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="44">Kernel</text><text x="540" y="44">Adapter</text><text x="800" y="44">The bus</text>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="800" y="150">vendor stack,</text><text x="800" y="168">simulator,</text><text x="800" y="186">device drivers</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.1">
+        <rect x="36" y="64" width="168" height="64" rx="8"/><rect x="36" y="140" width="168" height="64" rx="8"/><rect x="36" y="216" width="168" height="64" rx="8"/>
+        <rect x="456" y="64" width="168" height="64" rx="8"/><rect x="456" y="140" width="168" height="64" rx="8"/><rect x="456" y="216" width="168" height="64" rx="8"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="92">Frame store</text><text x="120" y="168">Capability registry</text><text x="120" y="244">Fiber monitor</text>
+        <text x="540" y="92">Streams</text><text x="540" y="168">Capabilities</text><text x="540" y="244">Health</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor" opacity="0.8">
+        <text x="120" y="110">frames, events</text><text x="120" y="186">admission, leases</text><text x="120" y="262">plugin/state, robot/health</text>
+        <text x="540" y="110">StreamSpec, frames</text><text x="540" y="186">CapabilityDecl, Executor</text><text x="540" y="262">heartbeat_ms</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#fa)">
+        <path d="M452 96H208"/>
+        <path d="M208 160H452"/>
+        <path d="M452 184H208"/>
+        <path d="M452 248H208"/>
+        <path d="M736 96H628"/>
+        <path d="M628 172H736"/>
+        <path d="M736 248H628"/>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="330" y="88">frames, event/emit</text>
+        <text x="330" y="152">capability/execute, cancel</text>
+        <text x="330" y="176">capability/heartbeat, result</text>
+        <text x="330" y="240">plugin/heartbeat</text>
+        <text x="682" y="88">sensor data</text><text x="682" y="164">commands</text><text x="682" y="240">status</text>
+      </g>
+    </svg>
+    <figcaption>The three faces of an adapter. Arrows show the direction of flow. Between kernel and adapter the flows are the boundary protocol. Between adapter and bus they belong to the device's own protocol, which the kernel never sees.</figcaption>
+  </figure>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Face</th><th>Declared in</th><th>Fields</th></tr></thead>
+    <tbody>
+      <tr><td>Streams up</td><td><code>Manifest.streams</code>, a list of <code>StreamSpec</code></td><td><code>stream_id</code>, <code>schema</code>, <code>nominal_hz</code>, <code>tier</code> (<code>small</code> or <code>large</code>).</td></tr>
+      <tr><td>Capabilities down</td><td><code>PluginRegister.capabilities</code>, a list of <code>CapabilityDecl</code></td><td><code>name</code>, <code>class</code>, <code>risk_level</code>, <code>params_schema</code>, <code>lease_ttl_s</code>. The kernel adds <code>provider</code> and <code>overridable</code> when it reports the registry back.</td></tr>
+      <tr><td>Health</td><td><code>PluginRegister.heartbeat_ms</code></td><td>A heartbeat period, with 0 meaning the kernel default. The rest of health is observed by the kernel, not declared.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The remaining <code>Manifest</code> fields are <code>name</code>, <code>inject</code>, <code>provide</code> and an optional <code>config_schema</code>. <code>PluginRegister</code> also carries a free-form <code>config</code>. The reply (<code>PluginRegisterResult</code>) gives <code>fiber_id</code>, <code>state</code>, an optional <code>error</code>, the <code>heartbeat_ms</code> the kernel actually uses, and one <code>StreamChannel</code> (<code>stream_id</code>, <code>channel</code>, <code>schema_id</code>) per declared stream.</p>
+  <div class="callout"><p><strong>Health is observed.</strong> The kernel watches three things for an adapter. The fiber state (<code>pending</code>, <code>active</code>, <code>failed</code>, <code>disposed</code>) is broadcast as <code>plugin/state</code> and listed by <code>robot/health</code>. The heartbeat deadline is three periods (see <a href="protocol.html">the protocol page</a>). Stream freshness is the age of the newest frame: <code>robot/health</code> reports it as <code>age_ms</code>, and <code>distill-watchdog</code> turns a stale stream into a <code>health/stale</code> event that other parts of the kernel act on.</p></div>
+
+  <h2>Capabilities</h2>
+  <p>A capability is one thing a brain may ask the kernel to do. <code>CapabilitySpec</code> in <code>crates/oeh-admission/src/capability.rs</code> is its static description.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>name</code></td><td>The registry key. A second registration of the same name is refused with <code>AlreadyRegistered</code>, apart from the one replacement case below.</td></tr>
+      <tr><td><code>class</code></td><td><code>motion</code>, <code>speech</code>, <code>query</code> or <code>control</code>. A coarse group that rules can address as a whole. Only a <code>motion</code> execution takes the single motion slot, drives the state machine to <code>ACTING</code> and is rechecked while it runs.</td></tr>
+      <tr><td><code>risk_level</code></td><td><code>none</code>, <code>low</code>, <code>medium</code> or <code>high</code>, ordered. Rules compare levels; <code>rule-estop</code>, for example, lets only <code>none</code> through while the emergency stop is engaged.</td></tr>
+      <tr><td><code>params_schema</code></td><td>A JSON schema, checked before the rule chain runs. A refusal here is <code>act/refused</code> with stage <code>vocabulary</code>.</td></tr>
+      <tr><td><code>lease_ttl_s</code></td><td>How long a running execution may go without a heartbeat. The Rust default is 5.0 when the field is absent from a spec. A wire declaration that omits it arrives as 0, and a value of 0 or less (or one that is not finite) means no lease: the lease sweep skips that execution.</td></tr>
+      <tr><td><code>overridable</code></td><td>Whether a speech capability of an adapter may take the name over. True only for the built-in <code>say</code>. A remote declaration cannot set it.</td></tr>
+    </tbody>
+  </table></div>
+  <p>There is no field for exclusivity. The exclusive resource is the motion slot: the kernel keeps one active motion, and admitting another motion preempts the running one (see <a href="admission.html">Admission and execution</a>). Speech, query and control executions do not use the slot.</p>
+
+  <h3>The Executor contract</h3>
+  <p>An executor is the code behind a capability. It is a trait object registered next to the spec.</p>
+  <pre><code>pub trait Executor: Send + Sync {
+    fn execute(&amp;self, call: ExecutionCall, ctx: ExecCtx) -&gt; BoxFuture&lt;ExecOutcome&gt;;
+
+    fn stop(&amp;self, proposal_id: &amp;ProposalId) -&gt; BoxFuture&lt;()&gt; {
+        let _ = proposal_id;
+        Box::pin(async {})
+    }
+}</code></pre>
+  <ul>
+    <li><code>execute</code> must return at once. The work happens inside the future it returns. A panic in the call or in the future is caught and becomes a failed outcome.</li>
+    <li><code>ExecutionCall</code> holds <code>capability</code>, <code>params</code> and <code>proposal</code>. Both <code>params</code> fields are the values after the rule chain clamped them, and they are equal. Read either.</li>
+    <li><code>ExecCtx</code> gives <code>trace_id</code>, <code>proposal_id</code>, <code>heartbeat()</code>, <code>is_cancelled()</code> and an awaitable <code>cancelled()</code>. There is no separate cancel method on the trait. Cancellation reaches an executor as the <code>ExecCtx</code> flag.</li>
+    <li><code>ExecOutcome</code> is <code>{ok, result, error}</code>.</li>
+    <li><code>stop</code> is a different call. The kernel makes it only when a lease has expired, on the executor that owns that execution, and does not wait for it. The default does nothing.</li>
+  </ul>
+  <p>The reasons an execution can be cancelled are the strings of <code>CancelReason</code>: <code>stop</code>, <code>fsm</code>, <code>estop</code>, <code>rules</code>, <code>lease expired</code>, <code>adapter disconnected</code> and <code>preempted</code>. They appear in the <code>act/*</code> events that end an execution and in the outcome the brain sees.</p>
+
+  <h3>Registry and validation</h3>
+  <p><code>CapabilityRegistry</code> maps names to a spec, an executor and a provider. <code>register</code> files a capability under the provider <code>kernel</code>. <code>register_from</code> names another provider, which is how a remote plugin appears under its manifest name. Both return a <code>Disposer</code> that removes only that registration. <code>get</code>, <code>list</code> and <code>list_entries</code> read it, and <code>generation()</code> is a counter that rises on every change, so a brain can tell cheaply whether its tool table is stale. A provider other than <code>kernel</code> leaves <code>capability/registered</code> and <code>capability/unregistered</code> events in the log.</p>
+  <p><code>validate_params</code> implements a small subset of JSON schema. Anything it does not know is ignored, and an empty or non-object schema accepts every value.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Keyword</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td><code>type</code></td><td><code>object</code>, <code>array</code>, <code>string</code>, <code>boolean</code>, <code>number</code> or <code>integer</code>. An integer check accepts <code>1.0</code>.</td></tr>
+      <tr><td><code>enum</code></td><td>The value must equal one of the listed values.</td></tr>
+      <tr><td><code>minimum</code>, <code>maximum</code></td><td>Apply to any numeric value.</td></tr>
+      <tr><td><code>properties</code></td><td>Each listed property is validated recursively. Array <code>items</code> are not examined.</td></tr>
+      <tr><td><code>required</code></td><td>Property names that must be present.</td></tr>
+      <tr><td><code>additionalProperties</code></td><td>Only the value <code>false</code> has an effect: unknown keys are refused.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Built-in capabilities</h3>
+  <p>The <code>admission</code> plugin registers five capabilities that need no hardware, each with <code>lease_ttl_s</code> 5.0 (<code>crates/oeh-admission/src/builtin/admission.rs</code>).</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Name</th><th>Class, risk</th><th>What it does</th><th>An adapter may replace it</th></tr></thead>
+    <tbody>
+      <tr><td><code>say</code></td><td>speech, none</td><td>Takes <code>{text}</code> and records it in <code>act/result</code>. Nothing is spoken.</td><td>Yes, with a capability of class <code>speech</code>.</td></tr>
+      <tr><td><code>ask_human</code></td><td>speech, none</td><td>Takes <code>{question}</code> and records it.</td><td>No.</td></tr>
+      <tr><td><code>ask_slow_brain</code></td><td>query, none</td><td>Takes <code>{q}</code> and writes a <code>brain/ask</code> event, with <code>q</code> cut at 1 KiB.</td><td>No.</td></tr>
+      <tr><td><code>stop</code></td><td>control, none</td><td>Cancels the running motion with reason <code>stop</code>.</td><td>No.</td></tr>
+      <tr><td><code>recover</code></td><td>control, high</td><td>Moves <code>EMERGENCY_STOP</code> or <code>FAULT</code> through <code>RECOVERING</code> to <code>STANDING</code>. It fails in any other state.</td><td>No.</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>crates/oeh-admission/tests/override.rs</code> pins the replacement rule. A device with a speaker has a real voice, and the built-in <code>say</code> only fills the name until one is attached. When an adapter registers a speech capability called <code>say</code>, the built-in steps back, the registry writes <code>capability/overridden</code>, and the built-in returns with <code>capability/restored</code> when the adapter's registration is disposed. A second adapter cannot take <code>say</code> from the first. A collision on any other name, including the other four built-ins, makes the whole <code>plugin/register</code> fail, so the party being stopped never owns the stop. The same rules are summarised on <a href="admission.html#overrides">the admission page</a>.</p>
+
+  <h2>Streams, frames and events</h2>
+  <p>A stream is a named flow of frames. The kernel keeps a ring of recent frames per stream in the frame store, sized as <code>nominal_hz</code> times the window and clamped to between 8 and 65,536 frames. Frames stay out of the world log, and events point at them with a <code>FrameRef</code> (<code>stream_id</code>, <code>frame_seq</code>, <code>t_kernel</code>). See <a href="world-log.html">World log and observations</a>.</p>
+  <ul>
+    <li><strong>In process.</strong> <code>FrameStore::register(spec)</code> opens the stream and returns a disposer. <code>ingest(stream_id, payload, t_source)</code> adds a frame. The store assigns <code>frame_seq</code> and <code>t_kernel</code> under one lock, so the two always agree on order.</li>
+    <li><strong>Out of process.</strong> The adapter declares the stream in its manifest. The reply names a shared-memory <code>channel</code> for each one. The adapter publishes raw bytes there (<code>FramePublisher</code> in <code>oeh_sdk.frames</code>, which needs the <code>frames</code> extra), and a kernel thread per stream ingests them into the same frame store. From then on a remote stream is indistinguishable from a local one. The adapter reads the channel name from the reply and never builds it, because the name carries a per-run tag.</li>
+    <li><strong>One direction per stream.</strong> A stream a remote adapter publishes never gets a kernel egress, which would feed its own frames back. A stream name that a local producer already holds makes the registration fail.</li>
+  </ul>
+  <p>Adapters also write events with <code>event/emit</code>. The params are <code>kind</code>, <code>payload</code>, an optional <code>salience</code> (default 100), <code>collapse_key</code> and <code>trace_id</code>, and the reply is the event's <code>seq</code>. The kernel sets <code>source</code> to <code>rpc:</code> plus the connection's name, which after <code>plugin/register</code> is the manifest name. A client cannot choose it.</p>
+  <p>A <code>kind</code> is <code>&lt;prefix&gt;/&lt;name&gt;</code> with a prefix from the fixed list <code>obs</code>, <code>act</code>, <code>safety</code>, <code>health</code>, <code>brain</code>, <code>plugin</code>, <code>patch</code>, <code>capability</code>. The kernel keeps the facts other subsystems rely on for itself. <code>event/emit</code> answers <code>REFUSED</code> for every kind that starts with <code>act/</code> or <code>capability/</code>, and for <code>safety/fsm</code>, <code>safety/tamper_attempt</code>, <code>safety/adapter_lost</code> and <code>safety/auth_refused</code>. Every other valid kind is accepted, including <code>safety/estop</code>, because an external stop button can be an RPC client. Each of <code>kind</code>, <code>collapse_key</code> and <code>trace_id</code> may be at most 256 bytes, and the retained bytes of an event are capped (64 KiB by default, <code>max_event_bytes</code>).</p>
+
+  <h2>One execution, from the adapter</h2>
+  <p>The sequence below is what a remote adapter sees for one admitted proposal. The execution has one start and four ways to end. The decision to run it was made earlier, in the chain described on <a href="admission.html">Admission and execution</a>.</p>
+  <figure>
+    <svg viewBox="0 0 880 560" role="img" aria-label="Sequence between the kernel on the left and the adapter on the right. The kernel sends capability/execute and the adapter replies accepted. The adapter sends capability/heartbeat notifications while it works and ends with a capability/result notification. On cancel, the kernel sends capability/cancel and the adapter may still send a result within the grace period. On lease expiry the kernel sends capability/cancel with reason lease expired and does not wait. If the connection closes, the kernel cancels the execution at once.">
+      <defs>
+        <marker id="fb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="70" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-kernel) 12%, var(--surface));stroke:var(--l-kernel)"/>
+        <rect x="640" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-seams, var(--l-surfaces)) 12%, var(--surface));stroke:var(--l-seams, var(--l-surfaces))"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="155" y="37">Kernel</text><text x="725" y="37">Adapter</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 5" stroke-opacity="0.5">
+        <line x1="155" y1="50" x2="155" y2="545"/><line x1="725" y1="50" x2="725" y2="480"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="2 6" stroke-opacity="0.3">
+        <line x1="20" y1="154" x2="860" y2="154"/><line x1="20" y1="214" x2="860" y2="214"/><line x1="20" y1="290" x2="860" y2="290"/><line x1="20" y1="396" x2="860" y2="396"/><line x1="20" y1="462" x2="860" y2="462"/>
+      </g>
+      <g font-size="11" font-weight="600" letter-spacing="1.2" fill="currentColor" opacity="0.7">
+        <text x="20" y="76">START</text><text x="20" y="176">RUN</text><text x="20" y="236">RESULT</text><text x="20" y="312">CANCEL</text><text x="20" y="418">LEASE</text><text x="20" y="484">DISCONNECT</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#fb)">
+        <path d="M160 100H718"/>
+        <path d="M720 136H162" stroke-dasharray="5 4"/>
+        <path d="M720 196H162"/>
+        <path d="M720 256H162"/>
+        <path d="M160 332H718"/>
+        <path d="M720 374H162"/>
+        <path d="M160 440H718"/>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="440" y="92" class="mono">capability/execute</text>
+        <text x="440" y="128" class="mono">{accepted: true}</text>
+        <text x="440" y="188" class="mono">capability/heartbeat</text>
+        <text x="440" y="248" class="mono">capability/result</text>
+        <text x="440" y="324" class="mono">capability/cancel</text>
+        <text x="440" y="366" class="mono">capability/result</text>
+        <text x="440" y="432" class="mono">capability/cancel</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor" opacity="0.8">
+        <text x="440" y="76">request: exec_id, capability, params, proposal, lease_ttl_s</text>
+        <text x="440" y="116">reply within execute_accept_ms (2000 ms)</text>
+        <text x="440" y="174">notification, repeated while the handler runs; each one renews the lease</text>
+        <text x="440" y="234">notification: exec_id, ok, result, error. The kernel writes act/result</text>
+        <text x="440" y="310">notification: reason cancelled. act/cancelled is already recorded</text>
+        <text x="440" y="352">optional, within cancel_grace_ms (500 ms). The outcome stays Cancelled</text>
+        <text x="440" y="416">notification: reason lease expired. The kernel does not wait</text>
+                <text x="440" y="496">The connection closes. act/cancelled records reason adapter disconnected,</text>
+        <text x="440" y="514">the motion slot is freed and safety/adapter_lost is written. No stop call.</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1.6" fill="none">
+        <path d="M715 470L735 490M735 470L715 490"/>
+      </g>
+    </svg>
+    <figcaption>One execution as the adapter experiences it. Solid arrows are requests and notifications, dashed arrows are replies. The four lower sections are alternatives to RESULT, not steps that follow it.</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>Accept.</strong> <code>capability/execute</code> arrives with an <code>exec_id</code> (the proposal id) and the clamped <code>params</code>. Answer <code>{accepted: true}</code> within <code>execute_accept_ms</code> and start the work in the background. An <code>{accepted: false, reason}</code> reply, or no reply in time, ends the execution as failed. The kernel records the slot for the result before it sends the request, so a very fast adapter cannot lose its result.</div></li>
+    <li><div><strong>Heartbeat.</strong> Send <code>capability/heartbeat {exec_id}</code> while the handler runs. The lease is measured from the last beat, or from the start if there has been none. The sweep runs every <code>lease_check_ms</code> (100 ms) and expires an execution whose age exceeds <code>lease_ttl_s</code>. This is a separate heartbeat from <code>plugin/heartbeat</code>, which keeps the whole fiber alive.</div></li>
+    <li><div><strong>Result.</strong> Send <code>capability/result {exec_id, ok, result, error}</code> once. The kernel records <code>act/result</code>, and the brain sees <code>executed</code> or <code>failed</code>. A second result, or one for an unknown <code>exec_id</code>, is dropped.</div></li>
+  </ol>
+  <h3>Ways an execution ends early</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Cause</th><th>What the kernel does</th><th>What the adapter should do</th></tr></thead>
+    <tbody>
+      <tr><td>Cancel: <code>stop</code>, <code>fsm</code>, <code>estop</code>, <code>rules</code>, or <code>preempted</code> by a newer motion</td><td>Claims the execution, records <code>act/cancelled</code> (or <code>act/preempted</code>), sets the <code>ExecCtx</code> flag, sends <code>capability/cancel</code>, and waits <code>cancel_grace_ms</code> for a result.</td><td>Stop the device and return promptly. Cancel is advisory and the adapter decides how to stop. The outcome the brain sees is <code>Cancelled</code> with the kernel's reason, whatever the result says, and no <code>act/result</code> is written.</td></tr>
+      <tr><td>Lease expiry</td><td>Records <code>act/lease_expired</code>, sets the cancel flag, and calls the executor's own <code>stop</code> without waiting. For a remote adapter that call sends <code>capability/cancel</code> with reason <code>lease expired</code>, and the ordinary cancel above goes out as well. A motion keeps the slot until the execution ends or <code>lease_grace_ms</code> (500 ms) passes, then the registration is dropped and the state machine is handed back.</td><td>Treat repeated cancels for one <code>exec_id</code> as one. A result that arrives after the drop has no effect.</td></tr>
+      <tr><td>Connection drops</td><td>Does not wait for a lease. Every running execution on the connection is cancelled with reason <code>adapter disconnected</code>, the motion slot is freed at once, and <code>safety/adapter_lost</code> names the plugin and its executions. <code>crates/oeh-rpc/tests/disconnect_release.rs</code> checks this, including that the outcome does not depend on which side notices first.</td><td>Nothing can be delivered to it. After reconnecting it must register again.</td></tr>
+    </tbody>
+  </table></div>
+  <p>If the plugin heartbeat stops while the connection stays open, the fiber is disposed after three periods and its capabilities leave the registry. That path is described on <a href="protocol.html">the protocol page</a>.</p>
+
+  <h2>Reversible by construction</h2>
+  <p>The module comment of <code>crates/oeh-rpc/src/remote.rs</code> states one idea: anything that crosses a process boundary must still be a reversible effect. <code>RemotePlugin::apply</code> turns each declaration into a step with a registered undo. For a stream the steps are marking it as remote, registering it in the frame store and starting its ingress thread. A capability is filed with <code>register_from</code> under the plugin's name. A name in <code>provide</code> becomes a service entry. When the fiber is disposed, the kernel runs the undo steps in the opposite order, so the ingress thread stops before the stream is unregistered.</p>
+  <p>Three routes reach that disposal: the client calls <code>plugin/unregister</code>, the plugin heartbeat times out, or the connection closes. They share one cleanup, so the kernel has no separate code for a vanished adapter. The visible results are the same for each: the capability leaves <code>robot/capabilities</code>, the stream leaves <code>stream/list</code>, <code>capability/unregistered</code> is logged, and a built-in <code>say</code> that the adapter had replaced returns with <code>capability/restored</code>. A dropped connection adds only the execution release shown in the table above.</p>
+  <p>The same module comment explains who holds whom. The fiber tree holds the plugin, which holds the connection only weakly, because the tree never discards a disposed row and a strong reference would pin every connection of a reconnecting adapter in memory. The registry holds the executor, which holds the connection strongly, because it must be able to send at any moment. Its lifetime is bounded by the registration's disposer. If the connection is already gone when the fiber activates, <code>apply</code> fails: a capability that nobody can execute is worse than none. An in-process adapter follows the same pattern, as <code>mock-executor</code> does by passing each registration's disposer to <code>ctx.on_dispose</code>.</p>
+
+  <h2>The state machine, the stop flag and distillers</h2>
+  <h3>The state machine</h3>
+  <p>The kernel keeps a robot state machine (<code>RobotFsm</code> in <code>crates/oeh-kernel/src/fsm.rs</code>) with seven states: <code>BOOT</code>, <code>STANDING</code>, <code>ENGAGED</code>, <code>ACTING</code>, <code>EMERGENCY_STOP</code>, <code>FAULT</code> and <code>RECOVERING</code>. Only <code>STANDING</code>, <code>ENGAGED</code> and <code>ACTING</code> allow motion, and <code>rule-fsm</code> denies a motion capability in any other state. Every transition updates the <code>fsm</code> state register and appends <code>safety/fsm {from, to, reason}</code>. Each edge has one owner, noted at the top of <code>admission.rs</code> and in <code>fsm_driver.rs</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Transition</th><th>Driven by</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td><code>BOOT</code> &rarr; <code>STANDING</code></td><td><code>distill-fsm</code></td><td>A <code>lowstate</code> frame reports <code>rl_policy_active</code> and <code>gravity_proj_z</code> at or below <code>stand_gravity_z</code> (default -0.85). Bundles for fixed-base bodies use other triggers, for example <code>rule-eef-target</code> on a valid first <code>obs/eef</code> event.</td></tr>
+      <tr><td><code>STANDING</code> &rarr; <code>ENGAGED</code> &rarr; <code>ACTING</code></td><td>admission</td><td>A motion is admitted. The two steps happen before it starts. A motion that preempts another finds the machine already in <code>ACTING</code> and leaves it there.</td></tr>
+      <tr><td><code>ACTING</code> &rarr; <code>STANDING</code></td><td>admission</td><td>The last motion ends for any reason, unless it was preempted, because the successor then owns <code>ACTING</code>.</td></tr>
+      <tr><td>a motion-allowing state &rarr; <code>EMERGENCY_STOP</code></td><td><code>distill-fsm</code></td><td><code>gravity_proj_z</code> rises above <code>tipping_gravity_z</code> (default -0.6).</td></tr>
+      <tr><td>any state &rarr; <code>FAULT</code></td><td><code>distill-fsm</code></td><td><code>health/stale</code> with <code>stale: true</code> for its stream (default <code>lowstate</code>).</td></tr>
+      <tr><td><code>FAULT</code> &rarr; <code>RECOVERING</code> &rarr; <code>STANDING</code></td><td><code>distill-fsm</code></td><td>The stream is fresh again, and only for a fault that <code>distill-fsm</code> raised itself.</td></tr>
+      <tr><td><code>EMERGENCY_STOP</code> or <code>FAULT</code> &rarr; <code>RECOVERING</code> &rarr; <code>STANDING</code></td><td>the <code>recover</code> capability</td><td>An operator or approver proposes it. It is high risk, and <code>rule-fsm</code> denies it in any other state.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Two consequences matter to an adapter author. Until a stream named <code>lowstate</code> with the schema <code>oeh.LowState@json</code> delivers a first usable frame, the machine stays in <code>BOOT</code> and no motion is admitted. With <code>distill-watchdog</code> watching that stream, as <code>bundles/base.yaml</code> does, later silence from the adapter turns the machine to <code>FAULT</code>. Both are intended: with no report of the body's posture, the body must not move. When the machine leaves <code>ACTING</code> through an event written by someone other than admission, admission cancels the running motion with reason <code>fsm</code>.</p>
+  <h3>The emergency stop</h3>
+  <p>The authority for an emergency stop sits outside the kernel: a separate listener writes a flag file. Two readers watch that file. <code>distill-estop</code> polls it every <code>period_ms</code> (50 ms), writes the <code>estop</code> register, and appends <code>safety/estop {engaged, flag_path}</code> on each change only. Admission also checks the file itself when it takes a snapshot and combines the two with OR. While the flag is set, <code>rule-estop</code> denies every capability above risk <code>none</code>, so <code>say</code>, <code>ask_human</code> and <code>stop</code> still run and <code>recover</code> does not. A <code>safety/estop</code> event that does not say <code>engaged: false</code> cancels the running motion with reason <code>estop</code>. The two configured paths must be equal, or admission refuses to start. The flag does not by itself move the state machine to <code>EMERGENCY_STOP</code>. It cancels motion and tightens the rules, and the only code that writes that state is the tipping check above.</p>
+  <h3>Distillers</h3>
+  <p>A distiller is the adapter-side reducer. It is a kernel plugin whose id starts with <code>distill-</code>, that subscribes to a stream in the frame store (a synchronous callback on the ingest thread, which must stay short) or observes the world log. It writes small facts into the state registry and appends events for changes. The three above are examples, and the watchdog and the stop-flag reader fire on edges only: <code>distill-watchdog</code> (stream age to <code>fresh.&lt;stream&gt;</code> state keys and <code>health/stale</code>), <code>distill-fsm</code> and <code>distill-estop</code>. This is where raw streams turn into the state that rules and brains read. The mechanism is covered on <a href="world-log.html">World log and observations</a>.</p>
+
+  <h2>The smallest adapters</h2>
+  <p>Two plugins in the repository show a complete adapter with no hardware.</p>
+  <div class="cards two">
+    <div class="card"><h3>mock-stream</h3><p><code>crates/oeh-kernel/src/builtin/mock_stream.rs</code>. Registers one <code>StreamSpec</code> (tier <code>small</code>), passes the disposer to <code>ctx.on_dispose</code>, and calls <code>ingest</code> every <code>1/hz</code> seconds. The payload is a little-endian counter, or a <code>LowState</code> record when <code>payload: lowstate</code>. It rejects a non-finite <code>hz</code>.</p></div>
+    <div class="card"><h3>mock-executor</h3><p><code>crates/oeh-admission/src/builtin/mock_executor.rs</code>. Takes a list of <code>CapabilitySpec</code> in its config, injects <code>admission</code>, and registers one <code>MockExecutor</code> for all of them. The executor beats every <code>heartbeat_ms</code> (50), finishes after <code>duration_s</code> (0.2, or <code>params.duration_s</code>), and returns early when cancelled. Its <code>stop</code> records which executions the kernel stopped.</p></div>
+  </div>
+  <p>Both are profile rows. This is how <code>bundles/dev-mock.yaml</code> attaches a fake body, a 500 Hz posture stream and a <code>walk</code> capability with a 2 s lease:</p>
+  <pre><code>- { id: mock-stream, config: { stream_id: lowstate, hz: 500.0, payload: lowstate } }
+- { id: mock-executor, config: { capabilities: [ { name: walk, class: motion, risk_level: medium, params_schema: { type: object, properties: { vx: { type: number }, duration_s: { type: number } } }, lease_ttl_s: 2.0 } ], duration_s: 0.5 } }</code></pre>
+  <p><code>bundles/base.yaml</code> leaves both rows out on purpose. A real adapter registers the stream and the capabilities from outside, and a mock executor left in would collide with the real names. A capability must also be listed in the <code>rule-whitelist</code> row before a brain can use it (see <a href="rules.html">Rule catalogue</a>). <code>bundles/dev-mock-rpc.yaml</code> adds <code>wave</code> to that list for the example below.</p>
+
+  <h3>The Python route</h3>
+  <p>An out-of-process adapter uses the <code>Plugin</code> class of <code>python/oeh-sdk</code>. The decorator declares a capability and its handler. <code>register</code> sends the manifest and the declarations, then starts the <code>plugin/heartbeat</code> loop. The SDK accepts each <code>capability/execute</code> itself, runs the handler in a task, and turns the return value into a <code>capability/result</code>: <code>ok: true</code> with the result, or <code>ok: false</code> with the exception's <code>repr</code>. <code>ctx.cancelled</code> is an <code>asyncio.Event</code> that <code>capability/cancel</code> sets. A <code>Client</code> serves one <code>Plugin</code> at a time.</p>
+  <pre><code>import asyncio
+from oeh_sdk import Client, Plugin, StreamDecl
+
+plugin = Plugin(name="py-arm",
+                streams=[StreamDecl("arm_state", "oeh.ArmState", 50.0)],
+                heartbeat_ms=1000)
+
+@plugin.capability("wave", "motion", "low",
+                   {"type": "object",
+                    "properties": {"times": {"type": "integer", "minimum": 1, "maximum": 5}},
+                    "required": ["times"], "additionalProperties": False},
+                   lease_ttl_s=2.0)
+async def wave(params, ctx):
+    for _ in range(params["times"]):
+        if ctx.cancelled.is_set():         # capability/cancel arrived
+            return {"stopped": True}
+        ctx.heartbeat()                    # renew the lease
+        await asyncio.sleep(0.5)           # one wave of the arm
+    return {"waved": params["times"]}
+
+async def main():
+    client = await Client.connect_uds("./run/oeh.sock")
+    await plugin.register(client)
+    await client.call("event/emit", {"kind": "health/arm_ready", "payload": {}})
+    await plugin.disposed.wait()           # set when the kernel disposes the fiber
+
+asyncio.run(main())</code></pre>
+  <p>The frames for <code>arm_state</code> would go to <code>plugin.channels["arm_state"].channel</code>. The kernel does not record the result of a cancelled execution, so the dict returned on cancel is for the adapter's own use. The SDK default for <code>lease_ttl_s</code> is 0, which means no lease, so set it for any capability that runs longer than a moment.</p>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>The chain that decides before an adapter is called.</span></a>
+    <a class="s" href="protocol.html"><b>Boundary protocol and SDK</b><span>The wire, the method table and the Python client.</span></a>
+    <a class="k" href="world-log.html"><b>World log and observations</b><span>Frames, events and distillers above the adapter.</span></a>
+    <a class="k" href="kernel.html"><b>Kernel assembly</b><span>Fibers, effects and profile rows.</span></a>
+    <a class="c" href="rules.html"><b>Rule catalogue</b><span>The whitelist, fsm, estop and clamp rules an adapter meets.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+# A `codex exec --json` stand-in (same as oeh-policy/tests/conftest.py SCRIPTED_CODEX): each call
+# logs its argv and prompt to $CODEX_HOME/calls.jsonl and answers the next scripted intent.
+import json, os, re, sys
+if sys.argv[1:] == ["--version"]:  # the OEH runtime's brain preflight checks the pinned Codex
+    sys.exit(print("codex-cli 0.155.1"))
+prompt = sys.stdin.read()
+home = os.environ["CODEX_HOME"]
+log = os.path.join(home, "calls.jsonl")
+calls = sum(1 for _ in open(log)) if os.path.exists(log) else 0
+with open(log, "a") as stream:
+    stream.write(json.dumps({"argv": sys.argv[1:], "prompt": prompt}) + "\n")
+decisions = json.load(open(os.path.join(home, "decisions.json")))
+observation_id = re.search(r'"observation_id":"([a-f0-9]+)"', prompt)[1]
+answer = {"tool": "robot_oeh_manipulate",
+          "arguments": {"observation_id": observation_id, **decisions[min(calls, len(decisions) - 1)]}}
+for event in ({"type": "thread.started", "thread_id": "fixture-thread"}, {"type": "turn.started"},
+              {"type": "item.completed", "item": {"id": "m", "type": "agent_message", "text": json.dumps(answer)}},
+              {"type": "turn.completed", "usage": {"input_tokens": 900, "cached_input_tokens": 300,
+               "output_tokens": 40, "reasoning_output_tokens": 25}}):
+    print(json.dumps(event))

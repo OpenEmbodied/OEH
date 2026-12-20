@@ -1,0 +1,15 @@
+# G1 在 MuJoCo 模拟器里。整份世界在 `bundles/unitree-sim.yaml`，这里不叠任何 patch：
+# 一台机器人的 profile 该是"哪个 bundle"这一个决定，别的都写在 bundle 里。
+#
+# 起的顺序是固定的（内核先，机器人后，眼睛最后）：
+#   cargo run -p oeh-cli --features oeh-brain/tls -- run --profile profiles/g1-sim.yaml
+#   oeh-adapter-unitree --socket ./run/oeh.sock --backend mujoco --config python/oeh-adapter-unitree/configs/g1-sim.yaml
+#   oeh-distill-vision  --socket ./run/oeh.sock --detector yolo --weights ./yolo11s.pt
+#   oeh-console         --socket ./run/oeh.sock --tail act/,brain/,obs/,safety/
+#
+# 前置：`scripts/setup-sim.sh`（内嵌 MuJoCo 仿真：`[sim]` 五个 wheel + 资产，Linux / macOS /
+# WSL2，见 `docs/local-env.md` §3），`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`，以及一个带 C 编译器
+# 的构建（`--features oeh-brain/tls`，否则两个脑在激活时就报 `tls feature not enabled`）。
+# 没有 key 的话用 `profiles/g1-sim-scripted.yaml`（同一台仿真机器人，两个剧本脑）。
+bundles: [unitree-sim]
+patch: []

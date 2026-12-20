@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oeh-eval"
+version = "0.1.2"
+description = "Independent benchmark evaluation for Open Embodied Harness"
+requires-python = ">=3.10"
+dependencies = ["oeh-plugins"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+report = ["matplotlib>=3.8"]
+matrix = ["PyYAML>=6", "websockets>=12"]  # serving: the runner pings the shared OpenWAM service
+
+[project.scripts]
+oeh-eval = "oeh_eval.cli:main"
+oeh-experiments = "oeh_eval.experiment_console.__main__:main"
+
+[tool.setuptools.package-data]
+"oeh_eval.experiment_console" = ["web/*.html", "web/*.css", "web/*.js"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["oeh_eval*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: a full real-kernel campaign or a multi-second wall-clock wait; the default runs of scripts/test-eval.sh and scripts/test-python.sh deselect it (-m 'not slow'), OEH_TEST_FULL=1 runs it",
+]

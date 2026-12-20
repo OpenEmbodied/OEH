@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admission and execution</title>
+<meta name="claude:search" content="How a proposal becomes motion in OpenEmbodied Harness, or does not. Covers capabilities and their risk levels, the admission chain (vocabulary check, monotone rule verdict, approval, recheck), the single motion slot and preemption, leases and heartbeats, emergency stop, every act/* event a proposal can end in, and the configurable defaults of the admission plugin.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="admission.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="control">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Governance</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="admission.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Governance</span>
+  <h1>Admission and execution</h1>
+  <p class="lede">A brain never moves a robot. It hands the kernel a proposal, and the admission service decides whether that proposal runs, asks a person first, or ends as a refusal. Once a motion is admitted, the same service keeps watching it and can revoke it at any moment. This page follows one proposal from arrival to its last event.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-admission/src/admission.rs</code><code>crates/oeh-admission/src/capability.rs</code><code>crates/oeh-admission/src/execution.rs</code><code>crates/oeh-admission/src/verdict.rs</code><code>crates/oeh-admission/src/approval.rs</code><code>crates/oeh-admission/src/builtin/</code><code>crates/oeh-distill/src/estop.rs</code><code>crates/oeh-admission/tests/</code></div>
+
+  <h2>Proposals and capabilities</h2>
+  <p>A <strong>proposal</strong> is a request to run one named capability with some parameters. The type is <code>Proposal</code> in <code>crates/oeh-kernel/src/proposal.rs</code>. It carries a <code>proposal_id</code>, the <code>brain_id</code> and <code>turn</code> that produced it, a <code>trace_id</code>, the <code>capability</code> name and the <code>params</code>. The admission service installs itself as the kernel's <code>Proposer</code>, so every brain's proposal arrives at one function, <code>Proposer::propose</code>. The pipeline then runs on its own task: a brain that drops the returned future does not stop a proposal that has already been logged.</p>
+  <p>A <strong>capability</strong> is one thing the kernel can be asked to do. Its static description is a <code>CapabilitySpec</code>:</p>
+  <ul>
+    <li><strong>name</strong>, unique in the registry.</li>
+    <li><strong>class</strong>: <code>motion</code>, <code>speech</code>, <code>query</code> or <code>control</code>. Only <code>motion</code> uses the motion slot, the robot state machine and periodic rechecks.</li>
+    <li><strong>risk_level</strong>: <code>none</code>, <code>low</code>, <code>medium</code> or <code>high</code>, ordered so that rules can compare levels.</li>
+    <li><strong>params_schema</strong>: a small JSON-schema subset checked by <code>validate_params</code>. It understands <code>type</code>, <code>enum</code>, <code>minimum</code>, <code>maximum</code>, <code>required</code>, <code>properties</code> and <code>additionalProperties: false</code>. Other keywords are ignored and an empty schema accepts anything.</li>
+    <li><strong>lease_ttl_s</strong>: how long the executor may go without a heartbeat. The default for an in-process spec is 5.0; a value of 0 or less means no lease.</li>
+    <li><strong>overridable</strong>: whether an adapter may take the name over. Only the built-in <code>say</code> sets it.</li>
+  </ul>
+  <p>An in-process plugin registers a spec and an <code>Executor</code> with <code>Admission::capabilities().register</code>. A process outside the kernel lists its capabilities in <code>plugin/register</code>; the kernel builds the spec from the declared name, class, risk level, schema and TTL, and ignores any <code>provider</code> or <code>overridable</code> the plugin writes. A declaration that omits <code>lease_ttl_s</code> arrives as 0.0, which means no lease. A name that is already registered is refused, with one exception covered in <a href="#overrides">Defaults and overrides</a>.</p>
+  <p>The <code>admission</code> plugin registers five capabilities of its own. They need no hardware.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Name</th><th>Class</th><th>Risk</th><th>What the executor does</th></tr></thead>
+    <tbody>
+      <tr><td><code>say</code></td><td>speech</td><td>none</td><td>Echoes <code>text</code> into <code>act/result</code>. It is the only overridable one: a robot adapter with a real voice replaces it.</td></tr>
+      <tr><td><code>ask_human</code></td><td>speech</td><td>none</td><td>Echoes <code>question</code> into <code>act/result</code>.</td></tr>
+      <tr><td><code>ask_slow_brain</code></td><td>query</td><td>none</td><td>Appends a <code>brain/ask</code> event with the question, cut to 1 KiB. Another brain answers through its own wake policy.</td></tr>
+      <tr><td><code>stop</code></td><td>control</td><td>none</td><td>Cancels the running motion with reason <code>stop</code>.</td></tr>
+      <tr><td><code>recover</code></td><td>control</td><td>high</td><td>Moves the robot state machine from <code>EMERGENCY_STOP</code> or <code>FAULT</code> through <code>RECOVERING</code> to <code>STANDING</code>. It fails in any other state.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>The admission chain</h2>
+  <p>Every proposal walks the same path. <code>act/proposed</code> is written first. After that the proposal ends in exactly one terminal event, which the last section lists.</p>
+  <figure>
+    <svg viewBox="0 0 880 550" role="img" aria-label="Flow of a proposal. It is checked against the vocabulary, then the rule chain. A Deny from either ends as act/refused. An Allow goes straight to act/admitted. An Ask goes to approval, then a recheck, then act/admitted; a Deny at either step ends as act/refused. After admission the execution ends in act/result, act/preempted, act/cancelled or act/lease_expired.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="40" y="20" width="200" height="40" rx="6"/>
+        <rect x="40" y="90" width="200" height="40" rx="6"/>
+        <rect x="40" y="160" width="200" height="40" rx="6"/>
+        <rect x="300" y="230" width="200" height="40" rx="6"/>
+        <rect x="300" y="320" width="200" height="40" rx="6"/>
+        <rect x="40" y="400" width="200" height="40" rx="6"/>
+        <rect x="40" y="470" width="200" height="40" rx="6"/>
+      </g>
+      <g stroke-width="1.2" style="fill:var(--sunk);stroke:currentColor">
+        <rect x="600" y="90" width="240" height="40" rx="6"/>
+        <rect x="600" y="155" width="240" height="40" rx="6"/>
+        <rect x="600" y="230" width="240" height="40" rx="6"/>
+        <rect x="600" y="320" width="240" height="40" rx="6"/>
+        <rect x="600" y="410" width="240" height="120" rx="6"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="140" y="45" font-weight="600">Proposal</text>
+        <text x="140" y="115" font-weight="600">Vocabulary check</text>
+        <text x="140" y="185" font-weight="600">Rule chain</text>
+        <text x="400" y="255" font-weight="600">Approval</text>
+        <text x="400" y="345" font-weight="600">Recheck</text>
+        <text x="140" y="425" font-weight="600">Admitted</text>
+        <text x="140" y="490" font-weight="600">Execution</text><text x="140" y="504" font-size="11">one motion slot, leased</text>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="720" y="107" class="mono">act/refused</text><text x="720" y="122" font-size="11">stage vocabulary</text>
+        <text x="720" y="172" class="mono">act/refused</text><text x="720" y="187" font-size="11">stage rules</text>
+        <text x="720" y="247" class="mono">act/refused</text><text x="720" y="262" font-size="11">stage approval</text>
+        <text x="720" y="337" class="mono">act/refused</text><text x="720" y="352" font-size="11">stage recheck</text>
+      </g>
+      <g font-size="12" fill="currentColor">
+        <text x="620" y="436" class="mono">act/result</text><text x="756" y="436" font-size="11">ok or failed</text>
+        <text x="620" y="458" class="mono">act/preempted</text><text x="756" y="458" font-size="11">a new motion</text>
+        <text x="620" y="480" class="mono">act/cancelled</text><text x="756" y="480" font-size="11">stop, fsm, estop</text>
+        <text x="620" y="502" class="mono">act/lease_expired</text><text x="756" y="502" font-size="11">heartbeat lost</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M140 60V88"/><path d="M140 130V158"/>
+        <path d="M240 110H598"/>
+        <path d="M240 170H598" style="stroke:var(--deny)"/>
+        <path d="M140 200V398" style="stroke:var(--allow)"/>
+        <path d="M240 190H270V250H298" style="stroke:var(--ask)"/>
+        <path d="M500 250H598" style="stroke:var(--deny)"/>
+        <path d="M400 270V318" style="stroke:var(--allow)"/>
+        <path d="M500 340H598" style="stroke:var(--deny)"/>
+        <path d="M400 360V420H242"/>
+        <path d="M140 440V468"/>
+        <path d="M240 490H598"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="420" y="104" text-anchor="middle">unknown capability or bad params</text>
+        <text x="420" y="164" text-anchor="middle" style="fill:var(--deny)">Deny</text>
+        <text x="150" y="300" style="fill:var(--allow)">Allow</text>
+        <text x="276" y="218" style="fill:var(--ask)">Ask</text>
+        <text x="549" y="244" text-anchor="middle" style="fill:var(--deny)">Deny</text>
+        <text x="408" y="300" style="fill:var(--allow)">approved</text>
+        <text x="549" y="334" text-anchor="middle" style="fill:var(--deny)">Deny</text>
+        <text x="410" y="408">Allow, or Ask (act/recheck)</text>
+        <text x="420" y="484" text-anchor="middle">ends in one of</text>
+      </g>
+    </svg>
+    <figcaption>The admission chain. A Deny can come from the rules, from the approver (or its absence) and from the recheck. The recheck exists only on the Ask path, since a direct Allow was judged against the current world a moment ago.</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>Vocabulary.</strong> The capability must be in the registry, and <code>params</code> must satisfy its <code>params_schema</code>. Otherwise the result is <code>act/refused</code> with stage <code>vocabulary</code>, before any rule runs. A proposal whose <code>proposal_id</code> is already registered as running is also refused at this stage.</div></li>
+    <li><div><strong>Snapshot.</strong> One snapshot is taken of the clock, the robot state machine state, all distilled state and the emergency-stop flag. Every rule reads the same instant.</div></li>
+    <li><div><strong>Rule chain.</strong> The registered rules run in registration order. Each receives the verdict so far and returns one of its own. The individual rules are described in <a href="rules.html">the rule catalogue</a>.</div></li>
+    <li><div><strong>Verdict.</strong> <span class="v v-deny">Deny</span> ends the proposal as <code>act/refused</code> with stage <code>rules</code>. <span class="v v-ask">Ask</span> goes to approval. <span class="v v-allow">Allow</span> goes to admission.</div></li>
+    <li><div><strong>Admission.</strong> <code>act/admitted</code> is written with the per-rule trace, then execution starts.</div></li>
+  </ol>
+
+  <h3>The monotone verdict</h3>
+  <p>A verdict has a rank: Allow is 0, Ask is 1, Deny is 2. A rule may keep the verdict it received or make it tighter. If it returns a lower rank, <code>evaluate_chain</code> treats that as tampering. The verdict becomes <span class="v v-deny">Deny</span> with the reason <code>rule NAME attempted to loosen the verdict</code>, the trace marks the rule, and a <code>safety/tamper_attempt</code> event is logged at salience 255. A rule that panics is also a Deny, and logs <code>health/distiller_error</code> with stage <code>admission</code>.</p>
+  <p>The chain starts at Allow only when at least one rule is registered and every name in <code>required_rules</code> is present. Otherwise it starts at <span class="v v-ask">Ask</span> and names the missing rules. All registered rules still run, so a misconfigured profile asks a person about everything instead of letting everything through.</p>
+  <p>Rules may also rewrite <code>params</code>, for example to clamp a speed. Each change is logged as <code>act/clamped</code> with the rule name and the values before and after. The clamped parameters are validated against the schema again, and a clamp that breaks the schema is refused at stage <code>rules</code>. A rule that changes parameters after the verdict is already Deny has its change discarded. The executor receives the clamped parameters in both <code>params</code> and <code>proposal.params</code>.</p>
+
+  <h2>Approval and recheck</h2>
+  <p>An Ask first writes <code>act/ask</code> with the reason. The request handed to the approver is an <code>AskRequest</code>: the proposal with its clamped parameters, the capability spec, the reason and the rule trace. The answer is a <code>Decision</code> of <code>Allow</code> or <code>Deny</code>, each with a <code>by</code> name and a <code>reason</code>, written as <code>act/decision</code>.</p>
+  <ul>
+    <li><strong>Attaching an approver.</strong> There is at most one approval service at a time. A remote process becomes the approver by calling <code>approval/attach</code>; it then receives <code>approval/request</code> calls. A later attach replaces the earlier one, and the replaced connection is told with <code>approval/detached</code> and reason <code>replaced</code>. Detaching, or losing the connection, leaves no approver.</li>
+    <li><strong>The auto-approval plugin.</strong> <code>approval-auto</code> installs an approver that always answers the same way. Its only setting is <code>allow</code>, which defaults to false, so an unattended Ask is denied. The dev bundles (<code>bundles/dev-mock.yaml</code>, <code>bundles/dev-native.yaml</code>) set it to false, <code>bundles/dev-mock-rpc.yaml</code> and <code>bundles/dev-adapter.yaml</code> set it to true, and the comment in <code>bundles/base.yaml</code> explains why real-robot paths do not have it.</li>
+    <li><strong>No approver.</strong> The decision is <span class="v v-deny">Deny</span> by <code>kernel</code> with reason <code>no approval provider</code>.</li>
+    <li><strong>Timeout.</strong> The wait is <code>ask_timeout_ms</code>, 20 seconds by default. On expiry the decision is Deny by <code>kernel</code> with reason <code>approval timeout</code>. An approver that panics, or whose channel is closed, is also a Deny.</li>
+  </ul>
+  <p>A denial ends as <code>act/refused</code> with stage <code>approval</code>. The refusal reason joins the rule chain's reason and the approver's reason, so the brain learns both why it was asked and why it was turned down.</p>
+  <p>After an Allow decision, the chain runs once more against a fresh snapshot, because a person may have taken twenty seconds to decide. The parameters are the approved ones, with no new clamping. A <span class="v v-deny">Deny</span> here ends the proposal as <code>act/refused</code> with stage <code>recheck</code>. An <span class="v v-ask">Ask</span> does not go back to the person; it is logged as <code>act/recheck</code> and the proposal continues.</p>
+  <p>The crate also defines <code>ChannelApproval</code>, an approver that forwards requests over an in-process channel. Only the tests under <code>crates/oeh-admission/tests/</code> use it.</p>
+
+  <h2>Execution and the motion slot</h2>
+  <p>After <code>act/admitted</code>, <code>execution::start</code> takes over. A motion needs more than a speech or query call does, so the steps differ by class.</p>
+  <ol class="steps">
+    <li><div><strong>Gate.</strong> A motion takes an async gate, so two motions admitted at the same moment cannot both see an empty slot.</div></li>
+    <li><div><strong>Preempt.</strong> There is one motion slot for the whole body. If a motion already holds it, the running one is cancelled and receives <code>act/preempted</code> with the new proposal id in <code>by</code>. A holder whose lease had already expired gets no second terminal event; the new <code>act/started</code> carries <code>took_over_expired</code> instead.</div></li>
+    <li><div><strong>Drive the state machine.</strong> The robot state machine is moved <code>STANDING</code> to <code>ENGAGED</code> to <code>ACTING</code>, or stays in <code>ACTING</code> on a preemption. If the current state does not allow motion, the proposal ends as <code>act/cancelled</code> with reason <code>fsm</code> and a detail string.</div></li>
+    <li><div><strong>Register and start.</strong> The execution is registered with its lease, start time and an epoch number, and <code>act/started</code> is written with the parameters, the lease TTL and the latest <code>lowstate</code> frame reference when a frame store is present.</div></li>
+    <li><div><strong>Run.</strong> The executor runs on its own task, and finishing runs on another, so a panicking executor or a caller that goes away cannot leave the registration behind. A panic becomes a failed outcome.</div></li>
+    <li><div><strong>Finish.</strong> An execution that was never revoked writes <code>act/result</code>. When a motion ends for any reason other than preemption, the state machine returns to <code>STANDING</code>, provided no other motion is running.</div></li>
+  </ol>
+  <p>The admission service owns the state machine edges <code>STANDING</code> to <code>ENGAGED</code> to <code>ACTING</code> and back, and the <code>recover</code> edges. Nothing else on this page touches the state machine.</p>
+
+  <h2>Leases and periodic recheck</h2>
+  <p>Admission judged the world once, at the start. Two background loops watch the execution after that.</p>
+  <ul>
+    <li><strong>Lease.</strong> The executor proves it is alive by calling <code>heartbeat()</code> on its context. A remote adapter sends the <code>capability/heartbeat</code> notification. A sweep runs every <code>lease_check_ms</code> (100 ms by default) over all registered executions that have a lease. Age is measured from the last heartbeat, or from the start time if none has arrived. When the age exceeds the TTL, the service cancels the execution, writes <code>act/lease_expired</code> with the age and TTL, and calls that executor's own <code>stop()</code> without waiting for it.</li>
+    <li><strong>Grace.</strong> An expired execution keeps its slot. A new motion can only take it by preemption. If the executor has not finished after <code>lease_grace_ms</code> (500 ms by default), the sweep removes the registration, frees the slot and returns the state machine to <code>STANDING</code>. If the executor later comes back, its outcome is <code>Cancelled</code> with reason <code>lease expired</code> and no <code>act/result</code> is written.</li>
+    <li><strong>Periodic recheck.</strong> Only motions are rechecked. Every <code>recheck_ms</code> (200 ms by default; 0 turns it off) the rule chain runs against a fresh snapshot with the registered, clamped parameters. A <span class="v v-deny">Deny</span> cancels the execution with <code>act/cancelled</code>, reason <code>rules</code>, and a detail naming the first rule that denied. An <span class="v v-ask">Ask</span> does not cancel. A rule that tampers is reported once per execution, so a steady offender cannot flood the alert channel.</li>
+  </ul>
+  <figure>
+    <svg viewBox="0 0 880 370" role="img" aria-label="Timeline of one motion execution. act/started is followed by executor heartbeats, a lease sweep every 100 milliseconds and a rule recheck every 200 milliseconds. The heartbeats stop, the lease TTL runs out and act/lease_expired is written, and after the grace period the registration is dropped. Below, the ways an execution ends: result, rules, estop, fsm, stop, preempted, adapter disconnected and lease expired.">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g font-size="12" fill="currentColor">
+        <text x="20" y="54">Executor heartbeat</text>
+        <text x="20" y="104">Lease sweep, 100 ms</text>
+        <text x="20" y="154">Rule recheck, 200 ms</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" opacity="0.35">
+        <line x1="220" y1="50" x2="760" y2="50"/><line x1="220" y1="100" x2="760" y2="100"/><line x1="220" y1="150" x2="640" y2="150"/>
+      </g>
+      <g style="fill:var(--l-control)">
+        <circle cx="250" cy="50" r="4"/><circle cx="320" cy="50" r="4"/><circle cx="390" cy="50" r="4"/><circle cx="460" cy="50" r="4"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1.2">
+        <path d="M220 94v12M250 94v12M280 94v12M310 94v12M340 94v12M370 94v12M400 94v12M430 94v12M460 94v12M490 94v12M520 94v12M550 94v12M580 94v12M610 94v12M640 94v12M670 94v12M700 94v12M730 94v12M760 94v12"/>
+        <path d="M280 144v12M340 144v12M400 144v12M460 144v12M520 144v12M580 144v12M640 144v12"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 4" fill="none">
+        <path d="M220 30V190"/><path d="M640 30V190"/><path d="M760 30V190"/>
+      </g>
+      <g font-size="11.5" text-anchor="middle" fill="currentColor">
+        <text x="220" y="22" class="mono">act/started</text>
+        <text x="640" y="22" class="mono">act/lease_expired</text>
+        <text x="760" y="22">slot released</text>
+        <text x="550" y="44" font-size="11">no more heartbeats</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.2" marker-start="url(#ah2)" marker-end="url(#ah2)">
+        <path d="M462 72H638"/><path d="M642 72H758"/>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor">
+        <text x="550" y="68">lease_ttl_s, 5 s by default</text>
+        <text x="700" y="68">grace, 500 ms</text>
+      </g>
+      <rect x="220" y="190" width="420" height="32" rx="5" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-control) 14%, var(--surface));stroke:var(--l-control)"/>
+      <rect x="640" y="190" width="120" height="32" rx="5" stroke-width="1.2" style="fill:var(--ask-soft);stroke:var(--ask)"/>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="430" y="211">registered, holds the motion slot</text>
+        <text x="700" y="211" font-size="11">expired, still held</text>
+      </g>
+      <path d="M430 222V250" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah2)"/>
+      <text x="442" y="240" font-size="11" fill="currentColor">ends in exactly one of</text>
+      <g stroke-width="1.2" style="fill:var(--sunk);stroke:currentColor">
+        <rect x="20" y="256" width="200" height="44" rx="6"/><rect x="238" y="256" width="200" height="44" rx="6"/>
+        <rect x="456" y="256" width="200" height="44" rx="6"/><rect x="674" y="256" width="186" height="44" rx="6"/>
+        <rect x="20" y="310" width="200" height="44" rx="6"/><rect x="238" y="310" width="200" height="44" rx="6"/>
+        <rect x="456" y="310" width="200" height="44" rx="6"/><rect x="674" y="310" width="186" height="44" rx="6"/>
+      </g>
+      <g font-size="11.5" text-anchor="middle" fill="currentColor">
+        <text x="120" y="274">Executor returns</text><text x="120" y="291" class="mono">act/result</text>
+        <text x="338" y="274">Recheck says Deny</text><text x="338" y="291" class="mono">act/cancelled, rules</text>
+        <text x="556" y="274">Emergency stop pressed</text><text x="556" y="291" class="mono">act/cancelled, estop</text>
+        <text x="767" y="274">State machine leaves ACTING</text><text x="767" y="291" class="mono">act/cancelled, fsm</text>
+        <text x="120" y="328">The stop capability runs</text><text x="120" y="345" class="mono">act/cancelled, stop</text>
+        <text x="338" y="328">A new motion is admitted</text><text x="338" y="345" class="mono">act/preempted</text>
+        <text x="556" y="328">The adapter disconnects</text><text x="556" y="345" class="mono">act/cancelled, adapter gone</text>
+        <text x="767" y="328">Heartbeat older than TTL</text><text x="767" y="345" class="mono">act/lease_expired</text>
+      </g>
+    </svg>
+    <figcaption>One motion, not to scale. Heartbeats feed the lease, the sweep checks it, and the recheck repeats the rules. The recheck stops with the execution. A disconnect releases the slot at once, with no grace period.</figcaption>
+  </figure>
+  <p>The label on the disconnect box is shortened to fit the drawing. The recorded reason is <code>adapter disconnected</code>. The RPC layer calls <code>Admission::cancel_exec</code> for each execution that a lost connection owned, and the slot is released immediately because nothing can be told to stop on a dead connection.</p>
+
+  <h2>Emergency stop and state-machine cancellation</h2>
+  <p>The authority for an emergency stop sits outside the kernel: a separate listener process writes a flag file. Inside the kernel two readers look at that one file.</p>
+  <ul>
+    <li><strong><code>distill-estop</code></strong> polls the file every <code>period_ms</code> (50 ms by default), writes the <code>estop</code> state register, and on each change of state appends <code>safety/estop</code> with <code>engaged</code> and the path, at salience 255. A file that already exists at start gives an immediate <code>engaged: true</code>.</li>
+    <li><strong>Admission</strong> checks the same file when it takes a snapshot, and also reads the <code>estop</code> register. If either says pressed, the snapshot says pressed, and the emergency-stop rule reads that merged answer.</li>
+  </ul>
+  <p>Admission also observes <code>safety/estop</code> events. Any event whose <code>engaged</code> is not an explicit <code>false</code> cancels the running motion at once with <code>act/cancelled</code> and reason <code>estop</code>, whoever wrote the event. An unreadable field counts as pressed. An explicit release cancels nothing.</p>
+  <div class="callout inv"><p><strong>Two files, one answer.</strong> The two readers have separate default paths, both <code>/tmp/oeh_estop</code>. If a profile changes one and not the other, the admission plugin refuses to start with a configuration error of the form <code>estop flag mismatch</code>. The check compares normalised paths without touching the disk, so two spellings of one file through a symlink count as different. If no <code>distill-estop</code> row exists there is nothing to compare, and a row without <code>flag_path</code> is taken to use the default. <code>bundles/base.yaml</code> sets both to <code>./run/estop</code>.</p></div>
+  <pre><code>- { id: distill-estop, config: { flag_path: ./run/estop } }</code></pre>
+  <p>The way out of an emergency stop is the <code>recover</code> capability, a high-risk control call. It is the only driver of the <code>EMERGENCY_STOP</code> to <code>RECOVERING</code> to <code>STANDING</code> path. Deleting the flag file only lets the stop rule pass; the state machine stays where it is until <code>recover</code> runs.</p>
+  <p><strong>State-machine cancellation.</strong> Admission also observes <code>safety/fsm</code>. When another source moves the robot out of <code>ACTING</code>, the running motion is cancelled with reason <code>fsm</code>. Only a motion that started before that event is cancelled, so an older event that is consumed late cannot cancel a newer motion. The service's own transitions are ignored.</p>
+
+  <h2>Every act/* event</h2>
+  <p>All of these carry <code>brain_id</code>, <code>proposal_id</code> and <code>capability</code>, and share the proposal's <code>trace_id</code>. A proposal writes <code>act/proposed</code> first and then exactly one terminal event. The kernel returns the matching outcome to the proposer: <code>Refused</code>, <code>Executed</code>, <code>Failed</code>, <code>Preempted</code> or <code>Cancelled</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Event</th><th>Terminal</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>act/proposed</code></td><td>no</td><td>The proposal arrived. Carries the original <code>params</code>.</td></tr>
+      <tr><td><code>act/clamped</code></td><td>no</td><td>A rule changed the parameters: <code>rule</code>, <code>before</code>, <code>after</code>.</td></tr>
+      <tr><td><code>act/ask</code></td><td>no</td><td>The chain's verdict was Ask, with its reason. Goes to the approver.</td></tr>
+      <tr><td><code>act/decision</code></td><td>no</td><td>The approver's answer: <code>allow</code> or <code>deny</code>, who gave it, and why.</td></tr>
+      <tr><td><code>act/recheck</code></td><td>no</td><td>After approval, the chain still wanted an Ask. The proposal continues.</td></tr>
+      <tr><td><code>act/admitted</code></td><td>no</td><td>Admission passed. Carries <code>verdict_trace</code>, the per-rule record.</td></tr>
+      <tr><td><code>act/started</code></td><td>no</td><td>The executor was called. Carries the final parameters and <code>lease_ttl_s</code>.</td></tr>
+      <tr><td><code>act/refused</code></td><td>yes</td><td>Never ran. <code>stage</code> is <code>vocabulary</code>, <code>rules</code>, <code>approval</code> or <code>recheck</code>, with a <code>reason</code> and, for the last three, the rule trace.</td></tr>
+      <tr><td><code>act/result</code></td><td>yes</td><td>The executor finished: <code>ok: true</code> with a result, or <code>ok: false</code> with an error.</td></tr>
+      <tr><td><code>act/preempted</code></td><td>yes</td><td>Written for the motion that lost the slot. <code>by</code> names the proposal that took it.</td></tr>
+      <tr><td><code>act/cancelled</code></td><td>yes</td><td>Revoked. <code>reason</code> is <code>stop</code>, <code>fsm</code>, <code>estop</code>, <code>rules</code>, <code>adapter disconnected</code> or <code>abandoned</code>. <code>abandoned</code> means the service was torn down mid-proposal.</td></tr>
+      <tr><td><code>act/lease_expired</code></td><td>yes</td><td>The heartbeat was older than the TTL. Carries <code>age_ms</code> and <code>lease_ttl_s</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Two related events are not <code>act/*</code>: <code>safety/tamper_attempt</code> names a rule that tried to loosen a verdict, and <code>health/distiller_error</code> reports a rule that panicked. How these events enter the log and reach brains is covered in <a href="world-log.html">the world log page</a>.</p>
+
+  <h2 id="overrides">Defaults and overrides</h2>
+  <p>The <code>admission</code> plugin takes the keys below in its profile row. Unknown keys are rejected, and a missing or null config gives every default. <code>crates/oeh-admission/src/builtin/admission.rs</code> holds the defaults.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Setting</th><th>Default</th><th>What it controls</th></tr></thead>
+    <tbody>
+      <tr><td><code>required_rules</code></td><td>empty list</td><td>Rule names that must be in the chain. A missing one makes the chain start at Ask.</td></tr>
+      <tr><td><code>ask_timeout_ms</code></td><td class="num">20000</td><td>How long an Ask waits for the approver before it becomes a Deny.</td></tr>
+      <tr><td><code>lease_check_ms</code></td><td class="num">100</td><td>Period of the lease sweep. The service limits it to between 1 ms and 60 s.</td></tr>
+      <tr><td><code>lease_grace_ms</code></td><td class="num">500</td><td>How long an expired execution keeps the motion slot before it is dropped.</td></tr>
+      <tr><td><code>recheck_ms</code></td><td class="num">200</td><td>Period of the rule recheck during a motion. 0 turns it off; otherwise it is limited to between 1 ms and 60 s.</td></tr>
+      <tr><td><code>estop_flag</code></td><td><code>/tmp/oeh_estop</code></td><td>The emergency-stop flag file admission reads. It must match <code>distill-estop</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Related defaults that live elsewhere: <code>lease_ttl_s</code> is 5.0 on a spec and on each built-in; <code>approval-auto</code> has <code>allow</code> false; <code>distill-estop</code> has <code>period_ms</code> 50. The profile row that the shipped bundle uses is:</p>
+  <pre><code>- { id: admission, config: { required_rules: [rule-whitelist, rule-fsm, rule-run-mode, rule-watchdog, rule-pose, rule-clamp, rule-scene, rule-estop, rule-dryrun], estop_flag: ./run/estop } }</code></pre>
+  <p><strong>Overrides.</strong> <code>crates/oeh-admission/tests/override.rs</code> is about the capability face, not about overriding a verdict. A registration of the same name as a built-in is normally refused. The one exception is a built-in marked <code>overridable</code>, which is only <code>say</code>, replaced by a new capability of class speech. The built-in goes into reserve, a <code>capability/overridden</code> event records the swap, and when the replacement is removed the built-in returns with a <code>capability/restored</code> event. A second adapter cannot take <code>say</code> from the first, and <code>stop</code>, <code>recover</code> and the <code>ask_*</code> names cannot be replaced by anyone, so the party being stopped never owns the stop. The operator's own levers are the approver, the <code>stop</code> and <code>recover</code> capabilities, and the emergency-stop flag.</p>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="c" href="rules.html"><b>The rule catalogue</b><span>What each rule in the chain decides.</span></a>
+    <a class="o" href="invariants.html"><b>The four invariants</b><span>Where tighten-only and fail-closed are enforced.</span></a>
+    <a class="k" href="world-log.html"><b>World log and observations</b><span>Where act/* events are written and read.</span></a>
+    <a class="s" href="protocol.html"><b>Boundary protocol and SDK</b><span>plugin/register, approval/attach and capability/heartbeat.</span></a>
+    <a class="s" href="adapters.html"><b>Adapters and capabilities</b><span>The executor side of an execution.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

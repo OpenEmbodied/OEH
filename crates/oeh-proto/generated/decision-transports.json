@@ -1,0 +1,212 @@
+{
+  "boolean_capabilities": [
+    "requires_base_url",
+    "billed_per_token",
+    "brain_channel",
+    "token_budget",
+    "bounded_input",
+    "exact_replay_retry",
+    "pending_image_packets",
+    "unbounded_timeout",
+    "prestart",
+    "thread_history"
+  ],
+  "capability_keys": [
+    "method",
+    "credential",
+    "default_base_url",
+    "requires_base_url",
+    "effort_scale",
+    "billed_per_token",
+    "brain_channel",
+    "token_budget",
+    "bounded_input",
+    "exact_replay_retry",
+    "pending_image_packets",
+    "unbounded_timeout",
+    "prestart",
+    "thread_history"
+  ],
+  "class_entry": "TRANSPORT",
+  "default": "openai_responses",
+  "definition": {
+    "file": "python/oeh-policy/oeh_policy/decision/transport_service.py",
+    "module": "oeh_policy.decision.transport_service"
+  },
+  "effort_scales": {
+    "anthropic": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "xhigh"
+    ],
+    "openai": [
+      "high",
+      "low",
+      "medium",
+      "minimal",
+      "none",
+      "xhigh"
+    ]
+  },
+  "generator": "scripts/plugins/gen-plugin-graph.py",
+  "lifecycle": [
+    "enabled",
+    "validate_config"
+  ],
+  "protocol": "docs/plugin-protocol.md R13.3, R13.4",
+  "provider_api": [
+    "NAME",
+    "CAPABILITIES",
+    "client",
+    "conversation"
+  ],
+  "row_prefix": "decision.transport.",
+  "schema": "oeh.decision_transports.v2",
+  "service": "decision.transport",
+  "transports": [
+    {
+      "capabilities": {
+        "billed_per_token": false,
+        "bounded_input": true,
+        "brain_channel": true,
+        "credential": "codex_accounts_file",
+        "default_base_url": null,
+        "effort_scale": "openai",
+        "exact_replay_retry": true,
+        "method": "teacher_codex",
+        "pending_image_packets": true,
+        "prestart": true,
+        "requires_base_url": false,
+        "thread_history": true,
+        "token_budget": true,
+        "unbounded_timeout": true
+      },
+      "module": "oeh_policy.decision.codex_app_server",
+      "name": "codex_app_server",
+      "row": "decision.transport.codex_app_server"
+    },
+    {
+      "capabilities": {
+        "billed_per_token": true,
+        "bounded_input": true,
+        "brain_channel": false,
+        "credential": "api_key_file",
+        "default_base_url": null,
+        "effort_scale": "openai",
+        "exact_replay_retry": false,
+        "method": "teacher_responses",
+        "pending_image_packets": false,
+        "prestart": false,
+        "requires_base_url": false,
+        "thread_history": false,
+        "token_budget": true,
+        "unbounded_timeout": false
+      },
+      "module": "oeh_policy.decision.openai_responses",
+      "name": "openai_responses",
+      "row": "decision.transport.openai_responses"
+    },
+    {
+      "capabilities": {
+        "billed_per_token": true,
+        "bounded_input": false,
+        "brain_channel": false,
+        "credential": "api_key_file",
+        "default_base_url": "https://api.anthropic.com",
+        "effort_scale": "anthropic",
+        "exact_replay_retry": false,
+        "method": "teacher_anthropic",
+        "pending_image_packets": false,
+        "prestart": false,
+        "requires_base_url": false,
+        "thread_history": false,
+        "token_budget": false,
+        "unbounded_timeout": false
+      },
+      "module": "oeh_policy.decision.anthropic_messages",
+      "name": "anthropic_messages",
+      "row": "decision.transport.anthropic_messages"
+    },
+    {
+      "capabilities": {
+        "billed_per_token": false,
+        "bounded_input": false,
+        "brain_channel": false,
+        "credential": "claude_accounts_file",
+        "default_base_url": null,
+        "effort_scale": "anthropic",
+        "exact_replay_retry": false,
+        "method": "teacher_claude_code",
+        "pending_image_packets": false,
+        "prestart": false,
+        "requires_base_url": false,
+        "thread_history": false,
+        "token_budget": false,
+        "unbounded_timeout": false
+      },
+      "module": "oeh_policy.decision.claude_code",
+      "name": "claude_code",
+      "row": "decision.transport.claude_code"
+    },
+    {
+      "capabilities": {
+        "billed_per_token": true,
+        "bounded_input": false,
+        "brain_channel": false,
+        "credential": "api_key_file",
+        "default_base_url": null,
+        "effort_scale": "openai",
+        "exact_replay_retry": false,
+        "method": "teacher_chat",
+        "pending_image_packets": false,
+        "prestart": false,
+        "requires_base_url": true,
+        "thread_history": false,
+        "token_budget": false,
+        "unbounded_timeout": false
+      },
+      "module": "oeh_policy.decision.openai_chat",
+      "name": "openai_chat",
+      "row": "decision.transport.openai_chat"
+    },
+    {
+      "capabilities": {
+        "billed_per_token": false,
+        "bounded_input": false,
+        "brain_channel": false,
+        "credential": "codex_accounts_file",
+        "default_base_url": null,
+        "effort_scale": "openai",
+        "exact_replay_retry": false,
+        "method": "teacher_dsh",
+        "pending_image_packets": false,
+        "prestart": false,
+        "requires_base_url": false,
+        "thread_history": false,
+        "token_budget": false,
+        "unbounded_timeout": false
+      },
+      "module": "oeh_policy.decision.dsh",
+      "name": "dsh",
+      "row": "decision.transport.dsh"
+    }
+  ],
+  "unknown": {
+    "billed_per_token": false,
+    "bounded_input": false,
+    "brain_channel": false,
+    "credential": null,
+    "default_base_url": null,
+    "effort_scale": null,
+    "exact_replay_retry": false,
+    "method": null,
+    "pending_image_packets": false,
+    "prestart": false,
+    "requires_base_url": false,
+    "thread_history": false,
+    "token_budget": false,
+    "unbounded_timeout": false
+  }
+}

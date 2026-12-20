@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brain contract and native loop</title>
+<meta name="claude:search" content="What a brain is to the OpenEmbodied Harness kernel and how the built-in model loop works. Covers the BrainSink contract, attaching a brain, the turn handle (propose, done, say, ask_human, note), trace ids, the turn timeout, the per-brain session log, the built-in brains, the native loop step by step, tool projection and barrier calls, and the inbox. Part of the OEH Atlas documentation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="brains.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Seams</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="brains.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Seams &#183; the algorithms above</span>
+  <h1>Brain contract and native loop</h1>
+  <p class="lede">To the kernel a brain is an object with three callbacks. It is handed an observation and a handle for one turn, and it hands back proposals and a final <code>done</code>. The kernel decides when a brain wakes and records what it did; the brain decides what to think. The built-in native loop is one implementation of that contract: it turns each wake into a short conversation with a model, and turns each tool call into a proposal.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-kernel/src/brains.rs</code><code>crates/oeh-kernel/src/proposal.rs</code><code>crates/oeh-kernel/src/builtin/</code><code>crates/oeh-brain/src/native/</code><code>crates/oeh-brain/src/tools.rs</code><code>crates/oeh-brain/src/inbox.rs</code><code>crates/oeh-brain/src/builtin/</code></div>
+
+  <h2>A brain as the kernel sees it</h2>
+  <p>The contract is the trait <code>BrainSink</code> in <code>crates/oeh-kernel/src/brains.rs</code>. A brain implements three methods, and the kernel calls them.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Callback</th><th>When the kernel calls it</th><th>What the brain does</th></tr></thead>
+    <tbody>
+      <tr><td><code>on_turn(obs, turn)</code></td><td>A wake opened a turn on an idle brain.</td><td>Starts thinking. Keeps the <code>TurnHandle</code> and ends the turn later with <code>done</code>.</td></tr>
+      <tr><td><code>steer(obs)</code></td><td>A <code>steer</code> action, or a directed steer or inject, arrived while a turn is running.</td><td>Folds the new observation into the running turn.</td></tr>
+      <tr><td><code>interrupt()</code></td><td>An <code>interrupt</code> action arrived while a turn is running.</td><td>Stops work on the turn. The kernel closes the turn itself.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="callout inv"><p><strong>Callbacks must not block.</strong> They run on the kernel's routing task, on its timeout task, or on whichever task called <code>done</code>. A blocked callback holds up routing for every brain. A brain that has real work to do keeps the handle, starts its own task and returns at once.</p></div>
+  <p>A brain is always in one of three states, <code>BrainStatus::Idle</code>, <code>Running</code> or <code>Maintenance</code>. At most one turn is open per brain. A wake that arrives while the brain is not idle is latched, and the kernel starts the next turn when the current one ends. <code>Maintenance</code> counts as running for wake purposes and is exempt from the turn timeout, so a brain can do slow bookkeeping after its work is done without being cut off. What each wake action does, and how the wake budget works, is on <a href="world-log.html">World log and observations</a>.</p>
+  <p>What a brain cannot do is as important. It has no handle on the body and no direct line to a plugin. Everything it wants done goes through <code>propose</code>, and admission judges it. See <a href="admission.html">Admission and execution</a>.</p>
+
+  <h2>Attaching a brain</h2>
+  <p><code>Brains::attach(brain_id, policy, sink)</code> registers a brain with its wake policy and returns a disposer. The id is the brain's name everywhere: in the cursor table, in events, in the session log file name and in proposals.</p>
+  <ul>
+    <li><strong>The id.</strong> It must be non-empty and must not contain <code>/</code>, <code>\</code> or <code>..</code>, because it becomes a file name. An id that is already attached is refused with <code>AlreadyAttached</code>; the check runs before any file is opened.</li>
+    <li><strong>The cursor.</strong> It starts at the last event in the log. A brain never sees events from before it attached.</li>
+    <li><strong>The epoch.</strong> Each attach gets a fresh epoch number. A handle from an earlier attach of the same id cannot close or write into the new one.</li>
+    <li><strong>What is written.</strong> A <code>brain/attach</code> event with the id and the starting cursor, and an <code>Attached</code> entry in the brain's session log.</li>
+    <li><strong>Detaching.</strong> Calling the disposer removes the brain. A turn that was still open gets a final <code>brain/turn_end</code> with reason <code>detached</code>, then <code>brain/detach</code> is written. It happens once, whatever the number of dispose calls.</li>
+  </ul>
+  <p>There are two ways in. In-process plugins such as <code>mock-brain</code> and <code>brain-native</code> receive the <code>brains</code> service and call <code>attach</code> in their <code>apply</code>. A process outside the kernel calls <code>brain/attach</code> over the boundary: that connection then owns the brain, <code>brain/turn</code>, <code>brain/steer</code> and <code>brain/interrupt</code> arrive as notifications, and closing the connection detaches it. See <a href="protocol.html">Boundary protocol and SDK</a>.</p>
+  <p>The <code>brains</code> plugin itself takes three settings.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>session_dir</code></td><td><code>./logs/sessions</code></td><td>Where session logs go when the world log has no directory. With a world-log directory they go to <code>sessions/</code> inside the run directory.</td></tr>
+      <tr><td><code>observation</code></td><td>32 events, 8 KiB</td><td>The observation budget shown to every brain.</td></tr>
+      <tr><td><code>turn_timeout_ms</code></td><td class="num">30000</td><td>How long a <code>Running</code> turn may go without <code>done</code>. 0 turns the check off.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>The turn handle</h2>
+  <p>Each turn gets a <code>TurnHandle</code>: the brain id, the turn number, a <code>trace_id</code>, and a private link to the kernel. It is cheap to clone. A clone adds no power: every call checks that the handle still points at the brain's current turn, and a stale handle does nothing.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Call</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>propose(capability, params)</code></td><td>Hands one proposal to the admission service and returns a future of its <code>Outcome</code>. The only way a brain asks for anything.</td></tr>
+      <tr><td><code>propose_with_id(...)</code></td><td>The same, and also returns the proposal id at the moment of proposing. A boundary brain needs it to match its call to the <code>act/*</code> events.</td></tr>
+      <tr><td><code>done(reason)</code></td><td>Ends the turn. Consumes the handle. A second <code>done</code> from a clone, or one on a turn the kernel already closed, does nothing.</td></tr>
+      <tr><td><code>note(entry)</code></td><td>Writes brain-side bookkeeping to the session log. Accepts only <code>ModelOutput</code>, <code>ToolCall</code> and <code>ToolResult</code> entries; any other kind is an error. The turn number is overwritten with the handle's own.</td></tr>
+      <tr><td><code>is_current()</code></td><td>True while the handle still points at the brain's open turn.</td></tr>
+      <tr><td><code>enter_maintenance()</code>, <code>leave_maintenance()</code></td><td>Switch the turn between <code>Running</code> and <code>Maintenance</code>. Leaving restarts the timeout clock.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Speaking and asking are proposals</h3>
+  <p><code>say</code> and <code>ask_human</code> are capabilities, and a brain calls them with <code>propose("say", {"text": ...})</code> and <code>propose("ask_human", {"question": ...})</code>. They go through the same vocabulary check, rules and recorded <code>act/*</code> events as a motion. The boundary methods <code>turn/say</code> and <code>turn/ask_human</code> are thin wrappers that make exactly these proposals. The kernel adds a <code>Say</code> or <code>AskHuman</code> entry to the session log as a by-product of the proposal. There is no side door that writes speech to the log directly.</p>
+  <h3>What the kernel does with a proposal</h3>
+  <ol class="steps">
+    <li><div><strong>Check.</strong> If the Brains service is gone, the turn is no longer current, or no admission service is installed, the future resolves at once to <code>Refused</code> with the reason <code>brains gone</code>, <code>turn is not current</code> or <code>no admission service</code>.</div></li>
+    <li><div><strong>Number.</strong> The proposal id is <code>{trace_id}-p{n}</code>, with <code>n</code> counting from 1 inside the turn. A proposal that was never numbered reports <code>-p0</code>, which never appears in the log.</div></li>
+    <li><div><strong>Record.</strong> A <code>Proposal</code> entry goes to the session log, plus <code>Say</code> or <code>AskHuman</code> for those two capabilities.</div></li>
+    <li><div><strong>Hand over.</strong> The <code>Proposer</code> (the admission service, installed with <code>set_proposer</code>; one at a time) returns a future. It must return at once and do its work inside the future.</div></li>
+    <li><div><strong>Record the outcome.</strong> A separate task awaits the future and writes an <code>Outcome</code> entry. It runs even if the brain drops the future, and even if the turn was interrupted meanwhile, so the log never holds a proposal with no ending.</div></li>
+  </ol>
+  <h3>How the outcome comes back</h3>
+  <p>The outcome reaches the brain in three ways.</p>
+  <ul>
+    <li><strong>The future.</strong> It resolves to one of <code>Executed { result }</code>, <code>Refused { reason }</code>, <code>Failed { error }</code>, <code>Preempted</code> or <code>Cancelled { reason }</code>. If the runtime shuts down under it the brain gets <code>Cancelled</code>. For a boundary brain this is the result of <code>turn/propose</code>.</li>
+    <li><strong>The session log.</strong> The <code>Outcome</code> entry carries the proposal id.</li>
+    <li><strong>The world log.</strong> Admission writes <code>act/*</code> events that carry the same trace id and proposal id. A wake policy can turn them into wakes or steers. The shipped fast policy steers on <code>act/refused</code>.</li>
+  </ul>
+
+  <h2>Life of a turn</h2>
+  <p>The figure follows one turn from the wake to the final <code>done</code>. The text beside each arrow says what travels along it, and the text under it says what is written to the world log.</p>
+  <figure>
+    <svg viewBox="0 0 880 470" role="img" aria-label="Sequence of one turn between the kernel, a brain and admission. The kernel sends on_turn with an observation and writes brain/wake, brain/turn_start and brain/cursor. The brain sends zero or more proposals to admission, which writes act events with the same trace id and returns an outcome each time. The brain finally sends done, and the kernel writes brain/turn_end. A box below lists three other ways a turn ends.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="30" y="16" width="180" height="38" rx="8" style="fill:var(--surface);stroke:var(--l-kernel)"/>
+        <rect x="350" y="16" width="180" height="38" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+        <rect x="670" y="16" width="180" height="38" rx="8" style="fill:var(--surface);stroke:var(--l-control)"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="120" y="40">Kernel (Brains)</text><text x="440" y="40">Brain</text><text x="760" y="40">Admission and executor</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity="0.5">
+        <path d="M120 54V372"/><path d="M440 54V372"/><path d="M760 54V372"/>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M120 100H438"/><path d="M440 190H758"/><path d="M758 262H442"/><path d="M440 340H122"/>
+      </g>
+      <g font-size="12" fill="currentColor">
+        <text x="280" y="92" text-anchor="middle" class="mono">on_turn(observation, handle)</text>
+        <text x="132" y="120" font-size="11">kernel writes brain/wake,</text>
+        <text x="132" y="134" font-size="11">brain/turn_start, brain/cursor</text>
+        <text x="600" y="182" text-anchor="middle" class="mono">propose(capability, params)</text>
+        <text x="600" y="208" text-anchor="middle" font-size="11">admission writes act/proposed</text>
+        <text x="600" y="222" text-anchor="middle" font-size="11">to act/result, same trace_id</text>
+        <text x="600" y="254" text-anchor="middle" class="mono">Outcome</text>
+        <text x="600" y="280" text-anchor="middle" font-size="11">Executed, Refused, Failed,</text>
+        <text x="600" y="294" text-anchor="middle" font-size="11">Preempted or Cancelled</text>
+        <text x="428" y="226" text-anchor="end" font-size="11">zero or more proposals,</text>
+        <text x="428" y="240" text-anchor="end" font-size="11">one after another or together</text>
+        <text x="280" y="332" text-anchor="middle" class="mono">done(reason)</text>
+        <text x="132" y="360" font-size="11">kernel writes brain/turn_end</text>
+      </g>
+      <rect x="30" y="392" width="820" height="62" rx="8" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="3 4"/>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="440" y="414">The kernel can also close the turn before the brain says done:</text>
+        <text x="440" y="432">interrupt action, reason interrupted &#183; turn timeout, reason timeout and a brain/error event &#183; detach, reason detached.</text>
+        <text x="440" y="447" font-size="11">Every event in the figure carries the turn's trace_id.</text>
+      </g>
+    </svg>
+    <figcaption>One turn on the control side. The brain never talks to admission directly: its proposals pass through the turn handle, which numbers them and records them in the session log.</figcaption>
+  </figure>
+  <h3>Trace id</h3>
+  <p>When a turn opens the kernel makes a trace id of the form <code>t-&lt;epoch&gt;-&lt;turn&gt;-&lt;wake seq&gt;</code>. Every <code>brain/*</code> event of the turn carries it, and so does every <code>act/*</code> event for the turn's proposals, because it is part of the proposal. Filtering the world log by one trace id gives the whole story of one turn: the wake, the model calls, the proposals, the verdicts and the end. The exception is <code>brain/attach</code> and <code>brain/detach</code>, which belong to no turn, and <code>brain/inject</code>, which is deliberately written without a trace.</p>
+  <h3>Ways a turn ends</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Reason in <code>brain/turn_end</code></th><th>Who closes it</th></tr></thead>
+    <tbody>
+      <tr><td>Whatever the brain passes to <code>done</code></td><td>The brain.</td></tr>
+      <tr><td><code>interrupted</code></td><td>The kernel, on an <code>interrupt</code> action. It calls the brain's <code>interrupt()</code> first and drops any latched wake. A new turn starts straight away.</td></tr>
+      <tr><td><code>timeout</code></td><td>The kernel's timeout sweep, when a <code>Running</code> turn is older than <code>turn_timeout_ms</code>. The sweep runs every quarter of the timeout, between 5 ms and 1 s. It also writes <code>brain/error</code> with reason <code>turn_timeout</code> (salience 200).</td></tr>
+      <tr><td><code>detached</code></td><td>The kernel, when the brain is detached with a turn open.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Only one of these can win. The close checks the turn number, the epoch and the status under one lock, so a late <code>done</code> after a timeout is a no-op and cannot add a second <code>turn_end</code>.</p>
+  <h3>The session log</h3>
+  <p>Each attached brain has its own file, <code>&lt;brain_id&gt;.session.jsonl</code>, for what the brain was shown and what it did. The writer thread, the queue and the flush rules are described on <a href="world-log.html">World log and observations</a>. The entries a turn produces, in order, are:</p>
+  <ul>
+    <li><strong>The kernel's.</strong> <code>Attached</code>, <code>TurnStart</code>, <code>Observation</code> (or <code>Steer</code>), <code>Interrupt</code>, <code>TurnEnd</code>.</li>
+    <li><strong>From propose.</strong> <code>Proposal</code>, then <code>Outcome</code>, plus <code>Say</code> and <code>AskHuman</code>.</li>
+    <li><strong>From the brain, through <code>note</code>.</strong> <code>ModelOutput</code>, <code>ToolCall</code>, <code>ToolResult</code>. This is where full model text lives; the world log gets only lengths and counts.</li>
+  </ul>
+  <p>Writes from the kernel's own bookkeeping and from the outcome task are checked against the epoch only, so an outcome that arrives after the next turn began is still recorded under its own turn number. Writes from a handle are checked against epoch and turn, so a stale handle cannot put lines under the wrong turn.</p>
+
+  <h2>Brains that ship</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Plugin or type</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr><td><code>mock-brain</code><br><span class="chip">oeh-kernel</span></td><td>A brain with no model. It writes <code>brain/mock_turn</code>, <code>brain/mock_steer</code> and <code>brain/mock_interrupt</code> events. With <code>propose_on_wake</code> set it proposes one fixed capability on every wake, records <code>brain/mock_outcome</code> under the turn's trace id, then ends with <code>done("completed")</code>. Without it, it ends the turn at once. The mock profiles use it.</td></tr>
+      <tr><td><code>brain-native</code><br><span class="chip">oeh-brain</span></td><td>The model loop described below. It builds a model from the profile, projects the capabilities as tools and attaches a <code>NativeBrain</code>.</td></tr>
+      <tr><td><code>ScriptedModel</code><br><span class="chip">oeh-brain</span></td><td>A fake model that reads a YAML script, one entry per model call, for runs without an API key and for tests. An entry gives text and tool calls, or injects a failure: a missing key, a stream that breaks, a panic, a delay, or a call that never returns. When the script runs out every call returns empty text and ends the turn. The <code>dev-native</code> bundle runs two <code>brain-native</code> rows on scripts.</td></tr>
+      <tr><td><code>brain-codex</code></td><td>Runs a <code>codex app-server</code> child process as the brain, over JSON-RPC and not over a model wire.</td></tr>
+      <tr><td><code>brain-teacher</code></td><td>A single-decision brain: it is woken by one packet and answers with one decision, through a Codex app-server client.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The realtime voice link is a model wire, not a brain. It lives in <code>crates/oeh-brain/src/transport/realtime.rs</code>.</p>
+
+  <h2>The native loop</h2>
+  <p><code>NativeBrain</code> (<code>crates/oeh-brain/src/native/mod.rs</code>) implements <code>BrainSink</code>. Its <code>on_turn</code> stores a slot that holds the turn's inbox, starts a task that runs the turn and returns. A new turn replaces the old slot and aborts the old task. Interrupt aborts the task and does not call <code>done</code>, because the kernel has closed the turn itself. Detaching also aborts it. Each step begins by checking <code>is_current</code>, and a task whose turn is no longer current leaves without writing anything.</p>
+  <h3>Before the first step</h3>
+  <ol class="steps">
+    <li><div><strong>Check the tool table.</strong> The loop compares the capability registry's generation with the one its tool table was projected from, and projects again if it moved. The table is then fixed for the whole turn.</div></li>
+    <li><div><strong>Render the observation.</strong> The wake observation becomes the first user message as plain lines: a header with the wake kind, <code>t_kernel</code> and sequence range, then <code>## State</code> and <code>## Events</code>. Each collapsed event shows its last payload as compact JSON with a count, as <code>kind x3: {...}</code>. Missing sections read <code>(none)</code>. A render is capped at 32 KiB.</div></li>
+    <li><div><strong>Add the inbox.</strong> Anything already in the turn's inbox is appended under <code># Inbox</code>.</div></li>
+    <li><div><strong>Attach images.</strong> If the wake event is the camera event <code>obs/robot_rgb</code>, the message carries its images as attachments: one to three, each a JPEG or PNG data URL under 2 MiB, with distinct camera names. Images are taken only from the exact event that woke the turn, never from a path or a URL, and the text form shows only their sizes. A malformed set fails the turn with <code>error: ...</code> and a <code>brain/request-error</code>.</div></li>
+  </ol>
+  <h3>The system prefix</h3>
+  <p>The system text is built by <code>system_prefix</code> in <code>native/prompt.rs</code>: the persona, then a <code># Tools</code> section with one <code>name: description</code> line per tool sorted by name, then a <code># Skills</code> section with one line per skill, present only when at least one skill exists (clipped to 4 KiB). It contains no times or counters. The text is byte-identical from step to step, which keeps provider prompt caches valid. It changes only when the projected tool table changes, or after a review writes a skill. Observations, the inbox and steers go in user messages and never into the system text. How skills are written is covered under <a href="#self-revision">Self-revision under guard</a> below.</p>
+  <h3>The cycle</h3>
+  <figure>
+    <svg viewBox="0 0 880 430" role="img" aria-label="The native loop. The rendered observation and inbox enter the first step. In each step the loop calls the model, runs the tool batch the model asked for, extends the transcript and claims the inbox, then starts the next step. Four exits leave the cycle: end_turn when the model asks for no tools, an error when the model call fails, step timeout when a tool batch runs too long, and max_steps after the last allowed step.">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="30" y="30" width="200" height="60" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+        <rect x="330" y="30" width="240" height="60" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+        <rect x="630" y="170" width="200" height="60" rx="8" style="fill:var(--surface);stroke:var(--l-control)"/>
+        <rect x="330" y="300" width="240" height="60" rx="8" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+      </g>
+      <g font-size="13" text-anchor="middle" fill="currentColor">
+        <text x="130" y="56" font-weight="600">Render and attach</text><text x="130" y="74" font-size="11.5">observation, inbox, images</text>
+        <text x="450" y="56" font-weight="600">Call the model</text><text x="450" y="74" font-size="11.5">brain/request, retry, fallback</text>
+        <text x="730" y="196" font-weight="600">Run the tool batch</text><text x="730" y="214" font-size="11.5">each call is one proposal</text>
+        <text x="450" y="326" font-weight="600">Extend the transcript</text><text x="450" y="344" font-size="11.5">assistant and tool messages, inbox</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah2)">
+        <path d="M230 60H328"/>
+        <path d="M570 60H730V168"/>
+        <path d="M730 230V330H572"/>
+        <path d="M450 298V92"/>
+        <path d="M350 90V122"/><path d="M540 90V122"/><path d="M628 200H598"/><path d="M450 360V392"/>
+      </g>
+      <g font-size="11.5" fill="currentColor">
+        <text x="279" y="52" text-anchor="middle">first message</text>
+        <text x="650" y="52" text-anchor="middle">tool calls</text>
+        <text x="650" y="322" text-anchor="middle">results</text>
+        <text x="460" y="250">next step</text>
+        <text x="350" y="138" text-anchor="end">end_turn</text>
+        <text x="552" y="138">error: model call failed</text>
+        <text x="592" y="204" text-anchor="end">step timeout</text>
+        <text x="462" y="408">max_steps</text>
+      </g>
+    </svg>
+    <figcaption>One step is a trip around the cycle. The entry box runs once per turn. The four stubs are the loop's own exits; each ends the turn with the reason shown.</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>Request.</strong> The loop writes <code>brain/request</code> (provider, model, wire, step number and the tool names in hand) and sends the system prefix, the transcript and the tool specs. <code>max_tokens</code> is 2048 by default. <code>temperature</code> is sent only if configured, because some wires reject any value.</div></li>
+    <li><div><strong>Stream.</strong> The model's events are collected: text, complete tool calls, usage and warnings. Retries and fallback to the next model happen inside the call and are logged as <code>brain/request-error</code>, <code>brain/retry</code> and <code>brain/fallback</code>. The wire formats live in <code>crates/oeh-brain/src/transport/</code>. Usage is logged as <code>brain/usage</code>.</div></li>
+    <li><div><strong>Record.</strong> The full text goes to the session log through <code>note</code>. The world log gets <code>brain/model_output</code> with the character count and the number of tool calls.</div></li>
+    <li><div><strong>Decide.</strong> No tool calls, or a model stop reason of end-of-turn, ends the turn. In the second case tool calls in the same response are dropped, not run.</div></li>
+    <li><div><strong>Run the tools.</strong> Each call is logged as <code>brain/tool_call</code> before it runs, so a hang still leaves a record. The batch runs as described under tools below, then <code>brain/tool_result</code> is written for each call with its name and an ok flag.</div></li>
+    <li><div><strong>Extend and claim.</strong> One assistant message with the calls and one tool message per result (the outcome JSON) are added to the transcript, in the model's order. Then the inbox is claimed, and anything in it becomes a new user message. The step counter goes up.</div></li>
+  </ol>
+  <h3>Stop conditions and limits</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Exit</th><th>Reason passed to <code>done</code></th><th>Limit and default</th></tr></thead>
+    <tbody>
+      <tr><td>The model asks for no tools, or ends its turn</td><td><code>end_turn</code></td><td>None.</td></tr>
+      <tr><td>The step count reaches the limit after a tool batch</td><td><code>max_steps</code></td><td><code>max_steps</code>, default 8. A step is one model call plus its tool batch. A value of 0 is read as 1.</td></tr>
+      <tr><td>The whole retry and fallback chain failed, or the stream broke</td><td><code>error: &lt;message&gt;</code></td><td><code>step_timeout_ms</code>, default 60,000, covers the model call. 0 means no step limit.</td></tr>
+      <tr><td>The tool batch ran past the step's deadline</td><td><code>error: step timeout</code></td><td>The same <code>step_timeout_ms</code>. The model call and its tool batch share one deadline. Every call in the batch is logged as <code>brain/tool_result</code> with error <code>timeout</code>.</td></tr>
+      <tr><td>The loop panicked</td><td><code>error: panicked</code></td><td>The panic is caught, so the brain does not stay in <code>Running</code>.</td></tr>
+      <tr><td>The kernel closed the turn first</td><td>No <code>done</code> from the brain</td><td>The loop sees that its handle is stale and leaves.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The kernel's <code>turn_timeout_ms</code> is the outer fence around all of this. When a model stream breaks after text has arrived, the partial text is kept in the session log and <code>brain/request-error</code> records how many characters and tool calls were lost.</p>
+  <p>After the loop and before <code>done</code>, <code>after_turn</code> counts the turn. Every <code>review.every_turns</code> turns (10 by default) it runs a bounded self-review in the <code>Maintenance</code> state, with <code>review.timeout_ms</code> (30,000 by default) as its own limit. That review and its writes are covered under <a href="#self-revision">Self-revision under guard</a> below. A row may set <code>isolated_camera_turns</code>: the plugin then requires one step, no review and an explicit tool allowlist, the state map and the inbox are left out, and steers are ignored.</p>
+
+  <h2>Tools and the inbox</h2>
+  <h3>Capabilities become tools</h3>
+  <p>The model sees tools, and the loop builds them from the live capability registry. <code>ToolRegistry::project_capabilities</code> in <code>crates/oeh-brain/src/tools.rs</code> turns each capability into a tool named <code>robot_&lt;capability&gt;</code>, so <code>say</code> is <code>robot_say</code>. The tool takes the capability's own parameter schema, and its description is the class and risk level, such as <code>speech/none capability say</code>. Calling it makes a proposal with the real capability name through <code>TurnHandle::propose</code>, so the brain has no route to the body that skips admission.</p>
+  <ul>
+    <li><strong>Result.</strong> The model receives the outcome as JSON. The call counts as ok only when the outcome is <code>Executed</code>. A refusal or failure comes back with its reason in the transcript, so the model can change its plan.</li>
+    <li><strong>Skipped names.</strong> A capability whose name has characters outside <code>[a-z0-9_]</code> is not projected, and one warning is logged when the skipped list changes.</li>
+    <li><strong>One exception.</strong> <code>ask_slow_brain</code> keeps its own name, is registered by hand and returns an <code>ask_id</code> at once without waiting. The question is a proposal; the other brain's reply arrives later as <code>brain/answer</code> and wakes or steers the asker according to its wake policy. In a turn that was woken by a question, the first successful <code>robot_say</code> also writes one <code>brain/answer</code> event, capped at 1,024 bytes. Later <code>robot_say</code> calls in that turn are plain speech.</li>
+    <li><strong>Recall.</strong> <code>recall_read</code>, <code>recall_grep</code> and <code>recall_glob</code> read the brain's notes under one sandboxed root. They do not go through the kernel, since reading notes does not act on the world.</li>
+    <li><strong>Refreshing.</strong> The table is re-projected at the start of a turn when the registry generation has changed, and never inside a turn. A capability registered by a late adapter shows up in the next turn. The system prefix is rebuilt only when the projected specs really differ. An optional <code>allowed_tools</code> list narrows both what is shown and what can run.</li>
+  </ul>
+  <h3>Barriers</h3>
+  <p>A tool is <em>concurrency safe</em> unless its capability class is <code>Motion</code>. <code>ToolRegistry::run_batch</code> runs a batch in the model's order with one rule: consecutive safe calls run together, and an unsafe call is a barrier. Everything before a barrier finishes first, the barrier runs alone, and only then do later calls start. Results come back in the order the model asked for them, so call ids always match. An unknown tool name returns an error result at once and is not a barrier. A handler that panics returns <code>tool panicked</code> and does not lose the other results of the batch. The tools that write skills and memory are barriers too, but they live only in the review's own table and never in a normal turn. The one-motion-slot rule itself is enforced by admission, not here.</p>
+  <h3>The inbox</h3>
+  <p>While a turn runs, input can arrive: a person's line, another brain's message, a steer. <code>Inbox</code> in <code>crates/oeh-brain/src/inbox.rs</code> holds it in three lanes, and each step claims from it once.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Lane</th><th>Taken at</th><th>Wakes an idle brain</th></tr></thead>
+    <tbody>
+      <tr><td><code>Steer</code></td><td>The next step.</td><td>Yes, through the wake policy.</td></tr>
+      <tr><td><code>Inject</code></td><td>The next step.</td><td>No in the inbox itself. A directed <code>brain/inject</code> to an idle brain still opens a turn, as a directed steer does.</td></tr>
+      <tr><td><code>Followup</code></td><td>A later turn, one item per claim.</td><td>Not applicable.</td></tr>
+    </tbody>
+  </table></div>
+  <p>A claim returns every steer and inject item plus at most one followup, sorted by delivery order. In the native brain the <code>steer</code> callback pushes a <code>Steer</code> item holding a rendered observation. If the wake event was a <code>brain/inject</code> the item goes to the <code>Inject</code> lane instead, and its first line is the injected text. The loop renders claimed items under <code># Inbox</code> as <code>[steer]</code> or <code>[inject]</code> lines, newest kept first when the block would pass 16 KiB. The native brain does not push followups, so that lane stays empty there.</p>
+  <p>Anything left in the inbox when a turn ends is dropped. The loop counts what was lost and writes <code>brain/inbox_dropped</code> for steers and injects that arrived after the last claim, or <code>brain/followup</code> for followups, so a message that vanished leaves a trace. Interrupting a turn throws its inbox away too, since the new turn's observation already carries the interrupt.</p>
+
+<h2 id="self-revision">Self-revision under guard</h2>
+  <p>The native brain may keep what it learns: skill files and memory notes in a knowledge directory. It may not rewrite what governs it. Every write goes through one store that records it, and a write aimed at the configuration is refused and logged.</p>
+  <h3>The store</h3>
+  <p><code>KnowledgeStore</code> is the only way anything in the native brain writes these files. A write goes through the checks below in this order, and the first failure ends it without touching the disk.</p>
+  <ol class="steps">
+    <li><div><strong>Path shape and links.</strong> The path must be one of the three allowed shapes, with no empty segment, no <code>..</code>, no leading dot and no absolute path. Every existing segment from the root down must be a real directory or file, never a symlink. A failure is <code>RsiError::BadPath</code>.</div></li>
+    <li><div><strong>Protected prefixes.</strong> The resolved absolute path must not sit under a protected prefix. A failure is <code>RsiError::Protected</code>. The next section covers this step.</div></li>
+    <li><div><strong>Ownership, skills only.</strong> An existing skill can only be overwritten by the actor that created it. Otherwise: <code>RsiError::NotOwner</code>. The check runs before the hash check, so a writer that does not own the skill never gets a misleading stale-read answer. Memory documents are shared on purpose: any actor can update them, and the ledger still records who did.</div></li>
+    <li><div><strong>Read before write.</strong> A new file needs no hash. An overwrite must carry the SHA-256 of the version the writer last read, or it fails with <code>RsiError::StaleRead</code>. A single mutex makes this check and the write one critical section.</div></li>
+    <li><div><strong>Commit.</strong> The old content is copied to <code>.blobs/&lt;sha256&gt;</code> and fsynced. For a new document the creator goes into <code>.meta/</code>. The new content is written to a temporary file in the same folder, fsynced and renamed over the target. Last, one ledger line is appended and fsynced.</div></li>
+  </ol>
+  <p>The order of the commit is chosen so that a crash at any step leaves either the old content or the new content. The backup comes before the overwrite, and the ledger line comes after the rename. A crash between the rename and the ledger append leaves one change without a ledger line, so a reader must expect the file's hash to differ from the last ledger line. A failed write removes its temporary file.</p>
+  <h3>The ledger</h3>
+  <p><code>skill_ledger.jsonl</code> is plain JSON Lines, readable with <code>tail</code> or <code>jq</code>. Each line holds:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>seq</code></td><td>Starts at 1 and rises by one. The next value is read from the end of the file, so it survives a restart.</td></tr>
+      <tr><td><code>ts_unix_ms</code></td><td>Wall-clock time in milliseconds, for people reading the history.</td></tr>
+      <tr><td><code>actor</code></td><td>Who wrote. The review pass signs as <code>review:&lt;brain_id&gt;</code>. The name is bound to the tools when the table is built; the model cannot supply it.</td></tr>
+      <tr><td><code>op</code></td><td><code>create</code>, <code>update</code> or <code>rollback</code></td></tr>
+      <tr><td><code>rel</code></td><td>The document path</td></tr>
+      <tr><td><code>prev_sha256</code></td><td>Hash of the version before the change (<code>null</code> on create). It is also the file name of the backup in <code>.blobs/</code>.</td></tr>
+      <tr><td><code>new_sha256</code>, <code>bytes</code></td><td>Hash and size of the new content</td></tr>
+    </tbody>
+  </table></div>
+  <p>A ledger line plus <code>.blobs/</code> is enough to undo a change. <code>KnowledgeStore::rollback(rel, to_sha256, actor)</code> restores a backed-up version through the same write path: the current version is backed up first, the protected-path and skill ownership checks apply, and the ledger gets a line with <code>op: "rollback"</code>, so a rollback can itself be rolled back. Rollback is a method on the store. No tool in the review table calls it, and no other code in this repository calls it outside the tests, so undoing a change is an operator's or a program's action. An unreadable ledger line is skipped with a warning so one damaged line cannot lock the rest.</p>
+
+  <h3>Protected paths and tamper events</h3>
+  <p>A brain that can edit its own skills can change its own behaviour, so the limit sits in Rust and the model only ever sees an error. The store holds a set of absolute path prefixes. Before each write or rollback it resolves the target to a real path, following any symlink on the part that exists, and compares by whole path segments. A store whose root was placed inside a protected folder still refuses a perfectly shaped <code>skills/nav/SKILL.md</code>, and <code>bundles-old</code> is not covered by <code>bundles</code>.</p>
+  <p>The set comes from the <code>protected_paths</code> key of the <code>brain-native</code> row. Relative entries resolve against the folder that holds the profile file (taken from <code>$OEH_PROFILE</code>), not against the process's working directory, so a kernel started from a service manager gets the same set as one started by hand. Both Unitree bundles, <code>bundles/unitree-sim.yaml</code> and <code>bundles/unitree-real.yaml</code>, use the same list for the fast and the slow brain:</p>
+  <pre><code>protected_paths: [., ../bundles, ../patch, ../wake, ../providers, ../scripts, ../crates]</code></pre>
+  <p>Read from the <code>profiles/</code> folder, that is: the profiles folder itself (<code>.</code>), then <code>bundles</code>, <code>patch</code>, <code>wake</code>, <code>providers</code>, <code>scripts</code> and <code>crates</code> at the repository root. When <code>protected_paths</code> is omitted, the code derives a set instead: the profile file, the repository's <code>bundles</code>, <code>patch</code>, <code>wake</code> and <code>profiles</code> folders always, and <code>rules</code> and <code>prompts</code> only if those folders exist. The derived set does not include <code>providers</code>, <code>scripts</code> or <code>crates</code>.</p>
+  <div class="callout inv"><p><strong>An empty set refuses to start.</strong> An explicit <code>protected_paths: []</code>, and an omitted key that derives to nothing, both fail the row's activation with the same message. A brain that can write skills and has no protection is worse than a brain that does not start.</p></div>
+  <h3>What a refused write produces</h3>
+  <p>A write or rollback that is refused for its path appends one event to the world log, then returns an error to the model. The event is:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Field</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>kind</td><td><code>safety/tamper_attempt</code></td></tr>
+      <tr><td>source</td><td><code>rsi</code></td></tr>
+      <tr><td>salience</td><td class="num">200</td></tr>
+      <tr><td>payload</td><td><code>actor</code> (for example <code>review:fast</code>), <code>path</code>, <code>op</code> (<code>write</code> or <code>rollback</code>)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Two refusals produce it: a path under a protected prefix, where <code>path</code> is the resolved absolute path, and a path that fails the shape or symlink check, where <code>path</code> is the string the model gave, such as <code>../bundles/x.yaml</code>. Both count because the intent is the same. A stale read and a wrong owner do not produce the event; they are ordinary tool errors. Reading never produces it either, since reading is open to every actor.</p>
+  <figure>
+    <svg viewBox="0 0 860 350" role="img" aria-label="The write path of a review pass. A review turn makes a tool call, which passes a path shape and symlink check, a protected path check, and an owner and hash check, then a store write that backs up the old version, and finally a ledger line. A failure of the shape check or the protected path check ends in a safety/tamper_attempt event.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)">
+        <rect x="15" y="40" width="140" height="76" rx="8"/><rect x="185" y="40" width="140" height="76" rx="8"/>
+      </g>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-brains)">
+        <rect x="355" y="40" width="140" height="76" rx="8"/><rect x="525" y="40" width="140" height="76" rx="8"/><rect x="695" y="40" width="140" height="76" rx="8"/>
+        <rect x="695" y="190" width="140" height="50" rx="8"/><rect x="695" y="280" width="140" height="50" rx="8"/>
+      </g>
+      <rect x="340" y="190" width="340" height="62" rx="8" stroke-width="1.4" style="fill:color-mix(in srgb, var(--l-kernel) 12%, var(--surface));stroke:var(--l-kernel)"/>
+      <g font-size="13" text-anchor="middle" fill="currentColor">
+        <text x="85" y="66" font-weight="600">Review turn</text><text x="85" y="86" font-size="11">every N turns,</text><text x="85" y="101" font-size="11">or at detach</text>
+        <text x="255" y="66" font-weight="600">Tool call</text><text x="255" y="86" font-size="11" class="mono">skill_manage</text><text x="255" y="101" font-size="11" class="mono">memory_manage</text>
+        <text x="425" y="66" font-weight="600">Shape and links</text><text x="425" y="86" font-size="11">three allowed shapes,</text><text x="425" y="101" font-size="11">no .. and no symlinks</text>
+        <text x="595" y="66" font-weight="600">Protected check</text><text x="595" y="86" font-size="11">resolved path against</text><text x="595" y="101" font-size="11">protected prefixes</text>
+        <text x="765" y="66" font-weight="600">Owner and hash</text><text x="765" y="86" font-size="11">created_by,</text><text x="765" y="101" font-size="11">expect_sha256</text>
+        <text x="765" y="212" font-weight="600">Store write</text><text x="765" y="229" font-size="11">backup, then rename</text>
+        <text x="765" y="302" font-weight="600">Ledger line</text><text x="765" y="319" font-size="11" class="mono">skill_ledger.jsonl</text>
+        <text x="510" y="214" font-weight="600" class="mono">safety/tamper_attempt</text><text x="510" y="232" font-size="11">actor, path, op; salience 200</text>
+        <text x="510" y="246" font-size="11">the model gets an error text</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M155 78H183"/><path d="M325 78H353"/><path d="M495 78H523"/><path d="M665 78H693"/>
+        <path d="M765 116V188"/><path d="M765 240V278"/>
+        <path d="M425 116V188" stroke-dasharray="4 3"/><path d="M595 116V188" stroke-dasharray="4 3"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="169" y="70" text-anchor="middle">call</text>
+        <text x="339" y="70" text-anchor="middle">path</text>
+        <text x="509" y="70" text-anchor="middle">rel</text>
+        <text x="679" y="70" text-anchor="middle">abs</text>
+        <text x="775" y="156">passed</text>
+        <text x="775" y="264">committed</text>
+        <text x="433" y="156">refused</text>
+        <text x="603" y="156">refused</text>
+      </g>
+      <text x="15" y="24" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-brains)">WRITE PATH OF A REVIEW PASS</text>
+    </svg>
+    <figcaption>A write reaches the disk only after every check. Dashed arrows are the two refusals that raise a tamper event. A wrong owner or a stale hash ends in a tool error and nothing else.</figcaption>
+  </figure>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="k" href="world-log.html"><b>World log and observations</b><span>Cursors, wake policy, building an observation.</span></a>
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>What happens to a proposal.</span></a>
+    <a class="k" href="protocol.html"><b>Boundary protocol and SDK</b><span>brain/attach and the turn methods.</span></a>
+    <a class="s" href="adapters.html"><b>Adapters and capabilities</b><span>The other seam: the bodies below the kernel.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

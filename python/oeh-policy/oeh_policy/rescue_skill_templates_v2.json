@@ -1,0 +1,574 @@
+{
+ "schema": "oeh.rescue_skill_templates.v2",
+ "note": "object frame -> link frame at the first lift (object rose >= 0.03 m while held), medoid per cluster (quat < 20 deg, pos < 3 cm), from 54 pack episodes' truth series (r2-gen-5090, ladder-L0E, trajcomp, trajcomp-rep, exphook-r1/r2)",
+ "templates": {
+  "car": {
+   "left": [
+    {
+     "rel_pos": [
+      -0.0082,
+      0.0156,
+      0.1418
+     ],
+     "rel_quat": [
+      0.50267,
+      -0.52332,
+      0.47081,
+      0.50179
+     ],
+     "grip_opening": 0.8,
+     "source": "trajcomp-5090__pack_objects_into_box__random__g1__l0",
+     "t": 57,
+     "support": 6
+    },
+    {
+     "rel_pos": [
+      0.0164,
+      -0.0115,
+      0.1421
+     ],
+     "rel_quat": [
+      -0.02498,
+      0.67512,
+      0.03001,
+      -0.73667
+     ],
+     "grip_opening": 0.723,
+     "source": "exphook-r1-5090__pack_objects_into_box__standard__g2__l0",
+     "t": 696,
+     "support": 3
+    },
+    {
+     "rel_pos": [
+      0.0606,
+      0.0037,
+      0.1347
+     ],
+     "rel_quat": [
+      0.02072,
+      0.57836,
+      0.00677,
+      -0.81549
+     ],
+     "grip_opening": 0.733,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g2__l0",
+     "t": 476,
+     "support": 1
+    },
+    {
+     "rel_pos": [
+      -0.024,
+      -0.0054,
+      0.1387
+     ],
+     "rel_quat": [
+      0.02373,
+      0.75869,
+      0.04535,
+      -0.64944
+     ],
+     "grip_opening": 0.742,
+     "source": "exphook-r2-5090__pack_objects_into_box__standard__g2__l0",
+     "t": 269,
+     "support": 1
+    }
+   ],
+   "right": [
+    {
+     "rel_pos": [
+      0.009,
+      0.0066,
+      0.1396
+     ],
+     "rel_quat": [
+      -0.01753,
+      -0.66348,
+      0.0175,
+      0.74779
+     ],
+     "grip_opening": 0.697,
+     "source": "trajcomp-5090__pack_objects_into_box__random__g0__l0",
+     "t": 156,
+     "support": 6
+    },
+    {
+     "rel_pos": [
+      0.0413,
+      -0.0011,
+      0.1358
+     ],
+     "rel_quat": [
+      0.00265,
+      -0.61314,
+      -0.00405,
+      0.78996
+     ],
+     "grip_opening": 0.726,
+     "source": "trajcomp-rep-5090__pack_objects_into_box__standard__g1__l0",
+     "t": 267,
+     "support": 6
+    },
+    {
+     "rel_pos": [
+      -0.0503,
+      0.0034,
+      0.1389
+     ],
+     "rel_quat": [
+      0.80343,
+      0.03111,
+      0.59349,
+      -0.03603
+     ],
+     "grip_opening": 0.685,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g0__l0",
+     "t": 61,
+     "support": 6
+    },
+    {
+     "rel_pos": [
+      0.0091,
+      -0.01,
+      0.1404
+     ],
+     "rel_quat": [
+      0.47734,
+      -0.48757,
+      0.48635,
+      0.54579
+     ],
+     "grip_opening": 0.801,
+     "source": "trajcomp-rep-5090__pack_objects_into_box__random__g2__l0",
+     "t": 700,
+     "support": 5
+    }
+   ]
+  },
+  "electric_toothbrush": {
+   "right": [
+    {
+     "rel_pos": [
+      0.1491,
+      -0.004,
+      -0.0363
+     ],
+     "rel_quat": [
+      0.01336,
+      0.09588,
+      -0.00088,
+      0.9953
+     ],
+     "grip_opening": 0.367,
+     "source": "trajcomp-rep-5090__pack_objects_into_box__random__g0__l0",
+     "t": 453,
+     "support": 5
+    },
+    {
+     "rel_pos": [
+      0.1502,
+      0.0067,
+      0.0019
+     ],
+     "rel_quat": [
+      0.02084,
+      -0.01954,
+      -0.00121,
+      -0.99959
+     ],
+     "grip_opening": 0.327,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g1__l0",
+     "t": 521,
+     "support": 3
+    },
+    {
+     "rel_pos": [
+      0.0094,
+      0.1476,
+      -0.034
+     ],
+     "rel_quat": [
+      -0.02199,
+      -0.68352,
+      0.72936,
+      -0.01902
+     ],
+     "grip_opening": 0.365,
+     "source": "ladder-L0E-20261031__pack_objects_into_box__random__g1__l0",
+     "t": 955,
+     "support": 2
+    },
+    {
+     "rel_pos": [
+      0.0008,
+      -0.1485,
+      -0.0093
+     ],
+     "rel_quat": [
+      -0.70436,
+      -0.04533,
+      0.04213,
+      -0.70714
+     ],
+     "grip_opening": 0.305,
+     "source": "exphook-r1-5090__pack_objects_into_box__standard__g1__l0",
+     "t": 507,
+     "support": 2
+    }
+   ],
+   "left": [
+    {
+     "rel_pos": [
+      -0.0176,
+      -0.1448,
+      0.0097
+     ],
+     "rel_quat": [
+      0.7481,
+      -0.01787,
+      0.0089,
+      0.66328
+     ],
+     "grip_opening": 0.404,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g2__l0",
+     "t": 603,
+     "support": 6
+    },
+    {
+     "rel_pos": [
+      0.1451,
+      0.0119,
+      -0.0199
+     ],
+     "rel_quat": [
+      0.0426,
+      -0.09084,
+      -0.04224,
+      -0.99406
+     ],
+     "grip_opening": 0.36,
+     "source": "trajcomp-5090__pack_objects_into_box__random__g2__l0",
+     "t": 60,
+     "support": 5
+    },
+    {
+     "rel_pos": [
+      -0.104,
+      -0.1067,
+      0.0416
+     ],
+     "rel_quat": [
+      0.9121,
+      -0.0459,
+      0.11306,
+      0.3914
+     ],
+     "grip_opening": 0.405,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g0__l0",
+     "t": 1249,
+     "support": 2
+    },
+    {
+     "rel_pos": [
+      0.0063,
+      -0.1485,
+      -0.0256
+     ],
+     "rel_quat": [
+      -0.68821,
+      -0.05868,
+      0.06227,
+      -0.72045
+     ],
+     "grip_opening": 0.361,
+     "source": "exphook-r1-5090__pack_objects_into_box__random__g2__l0",
+     "t": 387,
+     "support": 1
+    }
+   ]
+  },
+  "hammer": {
+   "left": [
+    {
+     "rel_pos": [
+      0.0062,
+      0.1569,
+      -0.0304
+     ],
+     "rel_quat": [
+      0.68898,
+      -0.03096,
+      -0.02093,
+      -0.72381
+     ],
+     "grip_opening": 0.308,
+     "source": "trajcomp-5090__pack_objects_into_box__random__g1__l0",
+     "t": 151,
+     "support": 6
+    },
+    {
+     "rel_pos": [
+      0.0047,
+      0.1545,
+      0.0015
+     ],
+     "rel_quat": [
+      -0.01628,
+      -0.69323,
+      0.71986,
+      0.0312
+     ],
+     "grip_opening": 0.298,
+     "source": "trajcomp-rep-5090__pack_objects_into_box__random__g2__l0",
+     "t": 265,
+     "support": 5
+    },
+    {
+     "rel_pos": [
+      0.0589,
+      -0.005,
+      0.1487
+     ],
+     "rel_quat": [
+      -0.00505,
+      0.59263,
+      -0.0031,
+      -0.80546
+     ],
+     "grip_opening": 0.294,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g0__l0",
+     "t": 732,
+     "support": 3
+    },
+    {
+     "rel_pos": [
+      -0.0056,
+      0.153,
+      0.0373
+     ],
+     "rel_quat": [
+      0.119,
+      -0.70627,
+      0.69136,
+      0.09511
+     ],
+     "grip_opening": 0.289,
+     "source": "exphook-r1-5090__pack_objects_into_box__random__g2__l0",
+     "t": 54,
+     "support": 1
+    }
+   ],
+   "right": [
+    {
+     "rel_pos": [
+      0.0042,
+      -0.0111,
+      0.1478
+     ],
+     "rel_quat": [
+      0.50516,
+      -0.48064,
+      0.48799,
+      0.52505
+     ],
+     "grip_opening": 0.345,
+     "source": "trajcomp-5090__pack_objects_into_box__standard__g2__l0",
+     "t": 288,
+     "support": 6
+    },
+    {
+     "rel_pos": [
+      0.0452,
+      0.0075,
+      0.1506
+     ],
+     "rel_quat": [
+      0.0246,
+      0.66846,
+      -0.00844,
+      -0.7433
+     ],
+     "grip_opening": 0.312,
+     "source": "r2-gen-5090__pack_objects_into_box__random__g0__l0",
+     "t": 588,
+     "support": 4
+    },
+    {
+     "rel_pos": [
+      -0.0057,
+      0.0457,
+      0.1428
+     ],
+     "rel_quat": [
+      0.58331,
+      0.41008,
+      0.41509,
+      -0.56506
+     ],
+     "grip_opening": 0.373,
+     "source": "exphook-r1-5090__pack_objects_into_box__standard__g1__l0",
+     "t": 1258,
+     "support": 2
+    },
+    {
+     "rel_pos": [
+      -0.0206,
+      0.0632,
+      0.1509
+     ],
+     "rel_quat": [
+      0.45529,
+      -0.59924,
+      0.44907,
+      0.48162
+     ],
+     "grip_opening": 0.33,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g1__l0",
+     "t": 974,
+     "support": 1
+    }
+   ]
+  },
+  "shoe": {
+   "left": [
+    {
+     "rel_pos": [
+      0.0252,
+      0.0006,
+      0.1258
+     ],
+     "rel_quat": [
+      0.00273,
+      0.64889,
+      -0.00529,
+      -0.76086
+     ],
+     "grip_opening": 0.721,
+     "source": "exphook-r2-5090__pack_objects_into_box__random__g0__l0",
+     "t": 264,
+     "support": 11
+    },
+    {
+     "rel_pos": [
+      -0.0175,
+      -0.0004,
+      0.1255
+     ],
+     "rel_quat": [
+      0.76447,
+      -0.00625,
+      0.64463,
+      0.00088
+     ],
+     "grip_opening": 0.744,
+     "source": "ladder-L0E-20261031__pack_objects_into_box__random__g1__l0",
+     "t": 794,
+     "support": 2
+    },
+    {
+     "rel_pos": [
+      0.0554,
+      -0.0069,
+      0.1127
+     ],
+     "rel_quat": [
+      -0.01603,
+      0.5717,
+      0.03198,
+      -0.81968
+     ],
+     "grip_opening": 0.718,
+     "source": "exphook-r1-5090__pack_objects_into_box__standard__g2__l0",
+     "t": 60,
+     "support": 2
+    },
+    {
+     "rel_pos": [
+      -0.0919,
+      0.0081,
+      0.1193
+     ],
+     "rel_quat": [
+      0.81869,
+      -0.00797,
+      0.57381,
+      -0.02055
+     ],
+     "grip_opening": 0.788,
+     "source": "trajcomp-rep-5090__pack_objects_into_box__random__g1__l0",
+     "t": 633,
+     "support": 1
+    }
+   ],
+   "right": [
+    {
+     "rel_pos": [
+      0.0113,
+      0.0106,
+      0.1265
+     ],
+     "rel_quat": [
+      0.03177,
+      0.6928,
+      -0.02266,
+      -0.72007
+     ],
+     "grip_opening": 0.671,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g1__l0",
+     "t": 60,
+     "support": 9
+    },
+    {
+     "rel_pos": [
+      0.0708,
+      -0.0024,
+      0.1257
+     ],
+     "rel_quat": [
+      -0.00463,
+      -0.54445,
+      -0.025,
+      0.83841
+     ],
+     "grip_opening": 0.617,
+     "source": "exphook-r1-5090__pack_objects_into_box__random__g2__l0",
+     "t": 496,
+     "support": 4
+    },
+    {
+     "rel_pos": [
+      -0.0185,
+      0.0076,
+      0.1905
+     ],
+     "rel_quat": [
+      0.76881,
+      -0.31289,
+      0.55194,
+      0.07996
+     ],
+     "grip_opening": 0.683,
+     "source": "trajcomp-5090__pack_objects_into_box__standard__g0__l0",
+     "t": 76,
+     "support": 1
+    },
+    {
+     "rel_pos": [
+      -0.0108,
+      0.1277,
+      -0.0148
+     ],
+     "rel_quat": [
+      0.61814,
+      -0.38449,
+      0.36387,
+      -0.5811
+     ],
+     "grip_opening": 0.713,
+     "source": "r2-gen-5090__pack_objects_into_box__standard__g0__l0",
+     "t": 271,
+     "support": 1
+    }
+   ]
+  }
+ }
+}

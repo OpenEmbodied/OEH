@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The four invariants</title>
+<meta name="claude:search" content="The four properties the OpenEmbodied Harness kernel is built to keep: a brain never touches the body, rules can only tighten a verdict, unknown means no motion, and vendor differences stay in adapters. For each one the page names the code that enforces it and the tests that hold it. Part of the OEH Atlas documentation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="zh-CN" href="invariants.zh.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="core">
+<div class="bar">
+  <a class="mark" href="index.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>Invariants</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="invariants.zh.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+  <a class="tomap" href="index.html">Back to the map</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">Invariants</span>
+  <h1>The four invariants</h1>
+  <p class="lede">The kernel is small because it only has to keep four things true. A brain reaches the body only through a judged proposal, a rule can make a decision stricter but never looser, a missing fact or a missing person means no motion, and robot-specific detail stays inside adapters. This page states each property, shows the code that enforces it, and names the tests that would fail if it broke.</p>
+  <div class="src"><span>Source</span><code>crates/oeh-admission/src/verdict.rs</code><code>crates/oeh-admission/src/admission.rs</code><code>crates/oeh-admission/src/approval.rs</code><code>crates/oeh-kernel/src/brains.rs</code><code>crates/oeh-cli/src/main.rs</code><code>crates/oeh-proto/</code><code>crates/oeh-rpc/</code></div>
+
+  <h2>One path, four guards</h2>
+  <p>Every action a brain wants travels the same path. The brain makes a proposal through its turn handle. The admission service checks the proposal against the capability vocabulary, runs the rule chain, asks a person if the chain says so, runs the chain again, and only then calls the adapter that owns the capability. Each numbered mark in the figure is a place where one of the invariants applies.</p>
+  <figure>
+    <svg viewBox="0 0 880 410" role="img" aria-label="A proposal travels from a brain through vocabulary check, rule chain, approval, recheck and execution to an adapter. The first four stages can each end in a refusal. Marks 1 to 4 show where each invariant applies: 1 at the brain and at execution, 2 at the rule chain and the recheck, 3 at approval, 4 at the adapter.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <!-- brain -->
+      <rect x="50" y="30" width="100" height="44" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-brains) 12%, var(--surface));stroke:var(--l-brains)"/>
+      <text x="100" y="49" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">Brain</text>
+      <text x="100" y="65" font-size="11" text-anchor="middle" fill="currentColor" class="mono">TurnHandle</text>
+      <circle cx="168" cy="52" r="11" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="168" y="56" font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">1</text>
+      <text x="188" y="56" font-size="12" fill="currentColor">propose, done</text>
+      <!-- pipeline boxes -->
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="50" y="120" width="100" height="50" rx="6"/>
+        <rect x="220" y="120" width="100" height="50" rx="6"/>
+        <rect x="390" y="120" width="100" height="50" rx="6"/>
+        <rect x="560" y="120" width="100" height="50" rx="6"/>
+        <rect x="730" y="120" width="100" height="50" rx="6"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="100" y="142">Vocabulary</text><text x="270" y="142">Rule chain</text><text x="440" y="142">Approval</text><text x="610" y="142">Recheck</text><text x="780" y="142">Execute</text>
+      </g>
+      <g font-size="11" text-anchor="middle" fill="currentColor" class="mono">
+        <text x="100" y="159">caps + schema</text><text x="270" y="159">evaluate_chain</text><text x="440" y="159">decide</text><text x="610" y="159">fresh snapshot</text><text x="780" y="159">start</text>
+      </g>
+      <!-- forward arrows -->
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M100 74V118"/>
+        <path d="M150 145H218"/><path d="M320 145H388"/><path d="M490 145H558"/><path d="M660 145H728"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="108" y="100">turn/propose</text>
+        <text x="185" y="137" text-anchor="middle">params ok</text>
+        <text x="355" y="137" text-anchor="middle">Allow, Ask</text>
+        <text x="525" y="137" text-anchor="middle">approved</text>
+        <text x="695" y="137" text-anchor="middle">Allow</text>
+      </g>
+      <!-- guard marks -->
+      <g fill="none" stroke="currentColor" stroke-width="1.2">
+        <circle cx="270" cy="106" r="11"/><circle cx="440" cy="106" r="11"/><circle cx="610" cy="106" r="11"/><circle cx="780" cy="106" r="11"/>
+      </g>
+      <g font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="270" y="110">2</text><text x="440" y="110">3</text><text x="610" y="110">2</text><text x="780" y="110">1</text>
+      </g>
+      <!-- refusals -->
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M100 170V238"/><path d="M270 170V238"/><path d="M440 170V238"/><path d="M610 170V238"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="108" y="205">vocabulary</text><text x="278" y="205">rules</text><text x="448" y="205">approval</text><text x="618" y="205">recheck</text>
+      </g>
+      <rect x="50" y="240" width="610" height="44" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--deny) 10%, var(--surface));stroke:var(--deny)"/>
+      <text x="355" y="259" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">Refused</text>
+      <text x="355" y="275" font-size="11" text-anchor="middle" fill="currentColor" class="mono">act/refused with stage, then Outcome::Refused to the brain</text>
+      <!-- execute to adapter -->
+      <path d="M760 170V238" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)"/>
+      <text x="752" y="225" font-size="11" text-anchor="end" fill="currentColor" class="mono">capability/execute</text>
+      <rect x="730" y="240" width="100" height="44" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-surfaces) 12%, var(--surface));stroke:var(--l-surfaces)"/>
+      <text x="780" y="259" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">Adapter</text>
+      <text x="780" y="275" font-size="11" text-anchor="middle" fill="currentColor">the body side</text>
+      <circle cx="848" cy="262" r="11" fill="none" stroke="currentColor" stroke-width="1.2"/>
+      <text x="848" y="266" font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">4</text>
+      <!-- legend -->
+      <g fill="none" stroke="currentColor" stroke-width="1.2">
+        <circle cx="62" cy="322" r="9"/><circle cx="62" cy="344" r="9"/><circle cx="62" cy="366" r="9"/><circle cx="62" cy="388" r="9"/>
+      </g>
+      <g font-size="11" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="62" y="326">1</text><text x="62" y="348">2</text><text x="62" y="370">3</text><text x="62" y="392">4</text>
+      </g>
+      <g font-size="12" fill="currentColor">
+        <text x="82" y="326">The brain holds only a turn. Motion starts only after act/admitted.</text>
+        <text x="82" y="348">A rule may keep or tighten the verdict, never loosen it. Rules run again after approval.</text>
+        <text x="82" y="370">No approver, no answer, or an unreadable fact ends in a refusal.</text>
+        <text x="82" y="392">The adapter declares streams and capabilities. Everything above it works from those.</text>
+      </g>
+    </svg>
+    <figcaption>The path of one proposal. A refusal can happen at any of the first four stages and always leaves an <code>act/refused</code> event. Only an admitted proposal reaches the adapter.</figcaption>
+  </figure>
+  <p>A proposal ends in one of five outcomes, defined as <code>Outcome</code> in <code>crates/oeh-kernel/src/proposal.rs</code>: <code>Refused</code>, <code>Executed</code>, <code>Failed</code>, <code>Preempted</code> or <code>Cancelled</code>. The pipeline in <code>crates/oeh-admission/src/admission.rs</code> guarantees that a proposal that logged <code>act/proposed</code> also gets a final event, even if the service is shut down while the proposal is in flight (the event is then <code>act/cancelled</code> with reason <code>abandoned</code>).</p>
+
+  <h2>1. A brain never touches the body</h2>
+  <h3>What it says</h3>
+  <div class="callout inv"><p><strong>Invariant.</strong> A brain acts only through its turn. Motion happens only when the kernel executes a proposal that admission has approved.</p></div>
+  <h3>Where it is enforced</h3>
+  <ul>
+    <li><strong>The turn handle is the whole surface.</strong> <code>TurnHandle</code> in <code>crates/oeh-kernel/src/brains.rs</code> offers <code>propose</code>, <code>propose_with_id</code> and <code>done</code>, plus bookkeeping calls: <code>note</code>, <code>is_current</code>, <code>enter_maintenance</code> and <code>leave_maintenance</code>. It holds no reference to any executor or adapter.</li>
+    <li><strong>Say and ask-human are proposals.</strong> The doc comment on <code>TurnHandle::propose</code> says they have no bypass and use the same chain as every other capability. Over the boundary, <code>turn/say</code> and <code>turn/ask_human</code> in <code>crates/oeh-rpc/src/handlers/turn.rs</code> call the same proposal path with the capability names <code>say</code> and <code>ask_human</code>.</li>
+    <li><strong>The session log is closed to brains.</strong> <code>TurnHandle::note</code> accepts only model output, tool call and tool result entries. Any other entry kind returns an error, so a brain cannot write the kernel's own records.</li>
+    <li><strong>A stale or unattached handle gets a refusal.</strong> <code>propose</code> answers <code>Refused</code> with <code>turn is not current</code>, <code>no admission service</code> or <code>brains gone</code>.</li>
+    <li><strong>The kernel crate cannot reach an executor.</strong> <code>oeh-kernel</code> lists <code>oeh-admission</code> only as a dev-dependency. It sees admission through the <code>Proposer</code> trait, and <code>Brains::set_proposer</code> installs it. The built-in <code>admission</code> plugin makes that call when it starts.</li>
+    <li><strong>Starting an executor is private to admission.</strong> The <code>start</code> function in <code>crates/oeh-admission/src/execution.rs</code> is <code>pub(crate)</code>, and <code>pipeline</code> in <code>admission.rs</code> calls it only after it has logged <code>act/admitted</code>.</li>
+  </ul>
+  <h3>What holds it</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>File</th><th>Tests</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-admission/tests/invariants.rs</code></td><td><code>every_started_has_an_earlier_admitted_with_a_monotone_trace</code> checks that each <code>act/started</code> has an earlier <code>act/admitted</code> with the same trace id.</td></tr>
+      <tr><td><code>crates/oeh-kernel/tests/proposal.rs</code></td><td><code>propose_routes_through_proposer_and_records_session</code>, <code>propose_without_proposer_or_stale_turn_is_refused</code>, <code>a_dropped_propose_future_still_records_its_outcome</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/admission.rs</code></td><td><code>a_dropped_proposal_future_still_reaches_a_terminal_event</code>, <code>dropping_the_service_gives_every_in_flight_proposal_a_terminal_event</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>2. Rules can only tighten</h2>
+  <h3>What it says</h3>
+  <div class="callout inv"><p><strong>Invariant.</strong> A verdict moves only from <span class="v v-allow">Allow</span> to <span class="v v-ask">Ask</span> to <span class="v v-deny">Deny</span>. A rule that returns a looser verdict than it received is treated as tampering, and its verdict becomes Deny.</p></div>
+  <h3>Where it is enforced</h3>
+  <p><code>crates/oeh-admission/src/verdict.rs</code> gives each verdict a rank and compares ranks in <code>evaluate_chain</code>.</p>
+<pre><code>pub fn rank(&amp;self) -&gt; u8 {
+    match self {
+        Verdict::Allow =&gt; 0,
+        Verdict::Ask { .. } =&gt; 1,
+        Verdict::Deny { .. } =&gt; 2,
+    }
+}</code></pre>
+  <ul>
+    <li><strong>The guard.</strong> After each rule runs, <code>evaluate_chain</code> keeps the rule's verdict only if <code>is_tighter_or_equal</code> holds against the verdict the rule received. Otherwise it records <code>tamper</code> in the rule's trace, sets <code>ChainResult.tampered</code> and substitutes <code>Deny</code> with the reason <code>rule &lt;name&gt; attempted to loosen the verdict</code>.</li>
+    <li><strong>The audit trail.</strong> The pipeline writes a <code>safety/tamper_attempt</code> event at salience 255 for each tampering rule, naming the rule, the verdict it received and the verdict it returned.</li>
+    <li><strong>A panic is a Deny.</strong> A rule that panics is caught, its half-finished edits to the parameters are thrown away, and its verdict is <code>Deny</code> with the reason <code>rule &lt;name&gt; panicked</code>. The pipeline logs a <code>health/distiller_error</code> event.</li>
+    <li><strong>No edits after a Deny.</strong> If the incoming verdict is already <code>Deny</code>, any change a rule makes to the parameters is reverted. Changes made under Allow or Ask are kept and logged as <code>act/clamped</code>, and the clamped parameters are validated against the capability's schema again before anything runs.</li>
+    <li><strong>The shipped rules follow the same discipline.</strong> The module comment in <code>crates/oeh-admission/src/rules/mod.rs</code> says every rule passes the incoming verdict through or returns a tighter one, using the helper functions <code>deny</code> and <code>tighten</code>.</li>
+    <li><strong>Approval comes after the chain.</strong> An <span class="v v-ask">Ask</span> goes to an approver, and a person's yes cannot rescue a Deny. A tampering rule ends in a refusal even when the approver says yes to everything.</li>
+  </ul>
+  <h3>What holds it</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>File</th><th>Tests</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-admission/tests/verdict.rs</code></td><td><code>verdict_only_tightens_and_tamper_is_recorded</code>, <code>clamp_is_traced_and_panic_is_deny</code>, <code>panicking_rule_cannot_leak_partial_params</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/invariants.rs</code></td><td><code>a_rule_that_loosens_the_verdict_is_tampering_and_refused</code> uses an approver that allows everything and still sees a refusal. <code>every_started_has_an_earlier_admitted_with_a_monotone_trace</code> checks that every step of a logged <code>verdict_trace</code> has an outgoing rank at least as high as its incoming rank.</td></tr>
+      <tr><td><code>crates/oeh-admission/tests/admission.rs</code></td><td><code>tamper_is_denied_and_recorded</code>, <code>a_panicking_rule_is_denied_and_recorded_as_a_health_event</code>, <code>the_in_flight_recheck_reports_a_tampering_rule_only_once</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>3. Unknown means no motion</h2>
+  <h3>What it says</h3>
+  <div class="callout inv"><p><strong>Invariant.</strong> When the kernel does not know, it does not move. A fact that cannot be read, an approver that is not attached, and an approval that times out each end the proposal. A profile with a failed plugin does not start.</p></div>
+  <h3>Where it is enforced</h3>
+  <ul>
+    <li><strong>No approver is a Deny.</strong> <code>decide_with_timeout</code> in <code>crates/oeh-admission/src/approval.rs</code> returns <code>Deny</code> decided by <code>kernel</code> with the reason <code>no approval provider</code> when nobody is attached, <code>approval timeout</code> when the answer does not arrive in time, and <code>approval panicked</code> when the approver itself panics. A <code>ChannelApproval</code> whose consumer disappears also resolves to a Deny. The wait defaults to 20 seconds (<code>ask_timeout_ms</code> in <code>AdmissionConfig</code>).</li>
+    <li><strong>An empty or incomplete rule set asks.</strong> <code>initial_verdict</code> in <code>verdict.rs</code> starts the chain at <span class="v v-ask">Ask</span> when no rules are registered, or when a rule listed in <code>required_rules</code> is missing. The registered rules still all run, so a later rule can tighten that Ask to Deny. With no approver, the Ask becomes a refusal.</li>
+    <li><strong>Unreadable state counts as the worst case.</strong> The module comment in <code>rules/mod.rs</code> says a key that is absent, has the wrong type or is <code>NaN</code> is handled as the worst case. Rules such as <code>rule-watchdog</code>, <code>rule-pose</code>, <code>rule-keepout</code>, <code>rule-carry-speed</code> and <code>rule-step-reserve</code> deny on it. <code>rule-finish-gate</code> and <code>rule-dryrun</code> choose Ask instead, and say so in their own comments.</li>
+    <li><strong>Emergency stop reads two sources.</strong> <code>Admission::estop_engaged</code> treats the stop as pressed when either the flag file exists or the <code>estop</code> register is true. An <code>engaged</code> field that cannot be read in a <code>safety/estop</code> event counts as pressed.</li>
+    <li><strong>A mismatched stop path fails the boot.</strong> The <code>admission</code> plugin compares its <code>estop_flag</code> with the <code>flag_path</code> of the <code>distill-estop</code> row and returns a configuration error when they differ.</li>
+    <li><strong>A failed plugin stops <code>oeh run</code>.</strong> After <code>Kernel::boot</code>, <code>crates/oeh-cli/src/main.rs</code> prints each failed plugin, shuts the kernel down so that active plugins release their resources, and exits with <code>N plugin(s) failed to activate; refusing to run</code>.</li>
+  </ul>
+  <h3>What holds it</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>File</th><th>Tests</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-admission/tests/approval.rs</code></td><td><code>auto_channel_none_and_timeout</code> covers no approver, a timeout and an unanswered channel.</td></tr>
+      <tr><td><code>crates/oeh-admission/tests/admission.rs</code></td><td><code>empty_rule_set_asks_and_no_approval_denies</code> expects the refusal <code>no rules registered; no approval provider</code>. Also <code>an_engaged_estop_cancels_the_motion_that_is_already_running</code>, <code>an_estop_event_without_a_readable_engaged_flag_still_cancels</code> and <code>two_different_estop_flag_paths_fail_the_admission_plugin_at_boot</code>.</td></tr>
+      <tr><td><code>crates/oeh-admission/tests/verdict.rs</code></td><td><code>empty_or_missing_required_rules_start_at_ask</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/invariants.rs</code></td><td><code>a_vanished_provider_or_required_rule_stops_the_next_proposal_from_being_allowed</code>, <code>the_estop_flag_denies_risky_capabilities_but_not_stop</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/rules.rs</code> and <code>arx_rules.rs</code></td><td><code>watchdog_denies_stale_or_missing_streams</code>, <code>pose_allows_upright_and_denies_tipping_or_unknown</code>, <code>keepout_denies_when_the_arm_pose_is_unknown</code>, <code>step_reserve_denies_every_shape_of_unknown_budget</code></td></tr>
+      <tr><td><code>crates/oeh-rpc/tests/remote.rs</code></td><td><code>detaching_the_approver_denies_instead_of_allowing</code></td></tr>
+      <tr><td><code>crates/oeh-kernel/tests/fiber_tree.rs</code></td><td><code>apply_error_marks_failed_and_reverses_partial_effects</code> holds the kernel half of the boot rule: a plugin whose <code>apply</code> fails is marked <code>Failed</code> and its effects are undone.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>4. Vendor differences stay in adapters</h2>
+  <h3>What it says</h3>
+  <div class="callout inv"><p><strong>Invariant.</strong> An adapter declares streams and capabilities, and the kernel observes its health. Code above the adapter works from those declarations and does not know which robot or simulator is underneath.</p></div>
+  <h3>Where it is enforced</h3>
+  <ul>
+    <li><strong>The declaration is small and generic.</strong> <code>Manifest</code> in <code>crates/oeh-proto/src/manifest.rs</code> carries a name, the services the plugin needs and provides, its <code>streams</code> and an optional config schema. Each <code>StreamSpec</code> is a stream id, a schema name, a nominal rate and a size tier. <code>PluginRegister</code> in <code>crates/oeh-proto/src/rpc.rs</code> adds the capabilities, each a <code>CapabilityDecl</code> with a name, a class (<code>motion</code>, <code>speech</code>, <code>query</code> or <code>control</code>), a risk level, a parameter schema and a lease time.</li>
+    <li><strong>The kernel decides ownership.</strong> The <code>provider</code> and <code>overridable</code> fields of <code>CapabilityDecl</code> carry no meaning in a registration. The kernel fills them in, and the doc comment says what a client writes there does not count.</li>
+    <li><strong>Health is reported the same way for every body.</strong> <code>robot/capabilities</code>, <code>robot/state</code> and <code>robot/health</code> return capability declarations, the machine state, plugin states and per-stream frame counts and ages.</li>
+    <li><strong>An adapter is a normal plugin.</strong> <code>crates/oeh-rpc/src/remote.rs</code> turns each <code>plugin/register</code> into a fiber in the kernel tree, and the capabilities become executors that call back over <code>capability/execute</code>. Every declaration is registered as an undoable effect, so a disconnect removes the capabilities and the streams the same way a disposed plugin would.</li>
+    <li><strong>Only speech may be taken over.</strong> The built-in <code>say</code> is the one overridable capability, and only a speech capability from an adapter can replace it. Registering a second name that collides with any other kernel capability, such as <code>stop</code>, fails the whole registration.</li>
+    <li><strong>Registrations are bounded.</strong> The <code>rpc-server</code> plugin sets per-registration limits (64 capabilities, 16 plugins per connection and 256 KiB by default) and a ceiling on a stream's nominal rate.</li>
+  </ul>
+  <h3>What holds it</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>File</th><th>Tests</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-rpc/tests/remote.rs</code></td><td><code>remote_plugin_becomes_an_active_fiber_and_its_capability_executes_over_rpc</code>, <code>disconnect_disposes_the_fiber_and_the_capability_face_shrinks</code>, <code>register_bounds_are_invalid_params_and_leave_no_fiber</code>, <code>an_absurd_nominal_hz_is_refused_and_the_kernel_survives</code></td></tr>
+      <tr><td><code>crates/oeh-rpc/tests/say_override.rs</code></td><td><code>an_adapter_takes_over_say_and_the_kernel_takes_it_back_when_the_adapter_goes</code></td></tr>
+      <tr><td><code>crates/oeh-rpc/tests/disconnect_release.rs</code></td><td><code>closing_the_adapter_connection_cancels_its_executions_and_frees_the_motion_slot</code></td></tr>
+      <tr><td><code>crates/oeh-admission/tests/override.rs</code></td><td><code>only_a_speech_capability_may_take_say_over</code>, <code>the_names_the_kernel_keeps_are_still_a_duplicate</code>, <code>a_second_adapter_cannot_take_say_from_the_first</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Some rules read named state registers that a body's streams must feed. <code>rule-watchdog</code>, for example, watches <code>lowstate</code> and <code>head_rgb</code> by default. Which rules run, and which streams they watch, is set in the profile and not in the kernel code.</p>
+
+  <h2>What the invariants do not promise</h2>
+  <p>The code states a few limits in its own comments.</p>
+  <ul>
+    <li><strong>A recheck that asks again does not ask twice.</strong> After a person approves, the chain runs again on a fresh snapshot. A Deny at that point refuses the proposal with stage <code>recheck</code>. An Ask at that point is not put to the person a second time. The pipeline writes an <code>act/recheck</code> event and goes on, and clamping is not repeated.</li>
+    <li><strong>A pending plugin does not block <code>oeh run</code>.</strong> The command refuses to run on failed plugins only. A plugin that is waiting for a service stays pending, which the CLI comment allows because a remote provider may arrive late.</li>
+    <li><strong>A missing rule is not a failed boot.</strong> The comment in <code>crates/oeh-admission/src/rules/dryrun.rs</code> says that without a predictor the rule stays pending and <code>Kernel::boot</code> still succeeds. The fail-closed behavior comes from listing the rule in <code>required_rules</code>, which turns the chain's starting verdict into Ask.</li>
+    <li><strong>Symbolic links are not followed when comparing stop paths.</strong> The check on the two emergency-stop paths compares normalized text, so two names for one file are reported as a mismatch. The comment calls that the safe direction.</li>
+  </ul>
+
+  <h2>Related pages</h2>
+  <div class="related">
+    <a class="c" href="admission.html"><b>Admission and execution</b><span>The pipeline from proposal to result.</span></a>
+    <a class="p" href="rules.html"><b>The rule catalogue</b><span>What each shipped rule reads and returns.</span></a>
+    <a class="k" href="kernel.html"><b>Kernel assembly</b><span>Plugins, fibers and boot.</span></a>
+    <a class="b" href="brains.html"><b>Brain contract and native loop</b><span>What a brain may call.</span></a>
+    <a class="s" href="protocol.html"><b>Boundary protocol and SDK</b><span>How adapters register and are called.</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas. Written from the source in this repository; where a page and the code disagree, the code is right.</p>
+</main>
+<nav class="rail" aria-label="On this page"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

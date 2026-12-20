@@ -1,0 +1,26 @@
+# 无机器人的开发 profile：合成 lowstate 流 → 蒸馏器 → 状态寄存器/世界日志 → mock 脑按 wake/fast.yaml 被唤醒
+# → 提案 walk → 准入链（八条规则 + 无人值守审批 + mock 执行器）判定并执行
+- { id: clock }
+- { id: world-log, config: { dir: ./logs/dev-mock, segment_mb: 16 } }
+- { id: frame-store, config: { window_s: 2.0 } }
+- { id: state-registry }
+- { id: robot-fsm }
+- { id: mock-stream, config: { stream_id: lowstate, hz: 500.0, payload: lowstate } }
+- { id: frame-counter, config: { stream_id: lowstate, period_ms: 1000 } }
+- { id: distill-watchdog, config: { streams: { lowstate: 0.5, head_rgb: 2.0 }, period_ms: 50 } }
+- { id: distill-fsm, config: { stream_id: lowstate } }
+- { id: distill-ground }
+- { id: brains, config: { session_dir: ./logs/sessions } }
+- { id: admission, config: { required_rules: [rule-whitelist, rule-fsm, rule-run-mode, rule-watchdog, rule-pose, rule-clamp, rule-scene, rule-estop] } }
+- { id: approval-auto, config: { allow: false } }
+- { id: mock-executor, config: { capabilities: [ { name: walk, class: motion, risk_level: medium, params_schema: { type: object, properties: { vx: { type: number }, duration_s: { type: number } } }, lease_ttl_s: 2.0 } ], duration_s: 0.5 } }
+- { id: rule-whitelist, config: { allowed: [walk, say, ask_human, stop, recover] } }
+- { id: rule-fsm }
+- { id: rule-run-mode, config: { mode: active } }
+- { id: rule-watchdog, config: { streams: { lowstate: 0.5 } } }
+- { id: rule-pose }
+- { id: rule-clamp, config: { envelopes: { walk: { vx: [-0.2, 0.3], duration_s: [0, 2.0] } } } }
+- { id: rule-scene }
+- { id: rule-estop }
+- { id: distill-estop }
+- { id: mock-brain, config: { brain_id: fast, wake: wake/fast.yaml, propose_on_wake: { capability: walk, params: { vx: 0.5, duration_s: 0.3 } } } }

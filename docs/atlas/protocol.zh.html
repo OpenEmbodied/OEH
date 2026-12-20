@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>边界协议与 SDK</title>
+<meta name="claude:search" content="OEH 内核之外的进程如何与内核通信：JSON-RPC 2.0 每行一条消息，Unix socket、WebSocket 和 stdio 三种传输，socket 文件权限与对端 uid 检查，按角色（插件、脑、审批方、观察者）划分的完整方法表，远程插件及其心跳，共享内存帧通道，错误码与限制，以及 Python oeh-sdk 和每个角色的示例。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="protocol.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="seams">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>接缝</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="protocol.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">接缝 &#183; 线上协议</span>
+  <h1>边界协议与 SDK</h1>
+  <p class="lede">内核之外的每个进程（机器人适配器、脑、审批控制台、脚本）都通过同一套按行分隔的 JSON-RPC 2.0 协议访问内核。所有权限都留在内核手里。客户端可以查询、提议、注册和应答，但只有经内核准入的提案才能触及本体。Python 包 <code>oeh-sdk</code> 实现了客户端一侧。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-proto/src/rpc.rs</code><code>crates/oeh-rpc/src/</code><code>crates/oeh-rpc/tests/</code><code>python/oeh-sdk/</code></div>
+
+  <h2>线上格式</h2>
+  <p>一条消息是单独一行上的一个 JSON 对象，以 <code>\n</code> 结尾。信封是 JSON-RPC 2.0，有三种形态，靠字段区分。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>形态</th><th>字段</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td>请求</td><td><code>id</code>, <code>method</code>, <code>params</code></td><td>期待一个 <code>id</code> 相同的响应。</td></tr>
+      <tr><td>响应</td><td><code>id</code>，以及 <code>result</code> 或 <code>error</code> 二者之一</td><td>回答一个请求。<code>error</code> 的形式是 <code>{code, message, data?}</code>。</td></tr>
+      <tr><td>通知</td><td><code>method</code>, <code>params</code></td><td>没有 <code>id</code>，也没有应答。</td></tr>
+    </tbody>
+  </table></div>
+  <p>编解码器位于 <code>crates/oeh-rpc/src/codec.rs</code>。<code>decode</code> 会拒绝以下几种行：空行、不是 JSON、缺少 <code>"jsonrpc": "2.0"</code>、<code>id</code> 既不是无符号整数也不是字符串，或者三种形态都对不上。解码失败的行会得到一个 <code>id</code> 为 0 的错误响应，连接保持打开。行尾的 <code>\r</code> 会被去掉。</p>
+  <p>一行最多 <code>MAX_LINE</code> 字节，即 16 MiB，不含换行符。恰好 16 MiB 是合法的。更长的行属于传输错误，不是协议错误，内核会关闭连接。读取方先找换行符，再检查长度，所以合法的行不会因为下一行已经开始到达而被拒绝。</p>
+  <p>方法名以及每个 <code>params</code> 和 <code>result</code> 的类型只在 <code>crates/oeh-proto/src/rpc.rs</code> 中定义一次。Python SDK 把这张表抄进 <code>oeh_sdk/protocol.py</code>，两边都用 <code>crates/oeh-proto/fixtures/rpc/</code> 里的同一批 JSON 文件做测试。</p>
+
+  <h2>三种传输</h2>
+  <p>三种传输承载相同的行，接入同一个路由器。内核一侧是 <code>rpc-server</code> 插件（<code>crates/oeh-rpc/src/plugin.rs</code>），由配置档中的对应行配置。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>传输</th><th>默认</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>Unix socket</td><td>开启，位于 <code>./run/oeh.sock</code></td><td>文件权限 <code>0600</code>，并检查对端 uid。可以用 <code>OEH_RPC_UDS</code> 改路径，前提是配置档没有设置 <code>uds: null</code>。</td></tr>
+      <tr><td>WebSocket</td><td>关闭</td><td>每个文本帧一条 JSON-RPC 消息，最大 16 MiB。二进制帧和 ping 帧会被跳过。</td></tr>
+      <tr><td>stdio</td><td>关闭</td><td>在内核的 stdin 和 stdout 上建立一个连接。</td></tr>
+    </tbody>
+  </table></div>
+  <p>基础配置包（<code>bundles/base.yaml</code>）带有这一行：<code>{ id: rpc-server, config: { uds: ./run/oeh.sock, ws: null } }</code>。配置档里没有 <code>rpc-server</code> 行时，内核完全不开监听。</p>
+
+  <h3>socket 文件权限与对端检查</h3>
+  <p>Unix socket 有两道关卡，因为它们拦的是不同的调用方。</p>
+  <ol class="steps">
+    <li><div><strong>文件权限。</strong>监听器在绑定 socket 后立刻设置其权限，默认是 <code>0600</code>（<code>uds_mode</code>）。操作系统因此会拒绝其他用户的 <code>connect</code>。</div></li>
+    <li><div><strong>对端 uid。</strong><code>accept</code> 之后，内核从 socket 凭据里读出对端的有效 uid，与 <code>peer_uids</code> 比较。默认列表里只有内核自己的有效 uid。空列表表示谁都不放行。没通过的对端不会成为连接：没有 <code>Conn</code>，也没有注册表条目。内核会写一条带 uid 和原因的 <code>safety/auth_refused</code> 事件，每个监听器每秒最多一条，对端看到的是文件结束。</div></li>
+  </ol>
+  <p>文件权限拦不住同一用户的其他进程，uid 列表可以。拒绝事件记录了是谁来试过。<code>crates/oeh-rpc/tests/auth.rs</code> 覆盖了文件权限、被拒绝的 uid 和默认列表。</p>
+  <p>WebSocket 监听器没有对端凭据可查。只有 <code>ws</code> 和 <code>ws_allow_unauthenticated: true</code> 同时设置时它才会打开。只设 <code>ws</code> 的话，<code>rpc-server</code> 插件应用失败，配置档无法启动。监听器绑定失败时也一样，比如端口被占用。</p>
+  <p>内核默认允许 256 个活动连接（<code>max_connections</code>，最小为 1）。多出来的连接会收到一条 <code>shutdown</code> 通知，原因是 <code>too many connections</code>，然后被关闭，内核记录 <code>health/rpc_connection_refused</code>。</p>
+
+  <h3>stdio 的用途</h3>
+  <p>stdio 服务于把内核作为子进程启动、并通过管道与它通信的父进程。<code>oeh run --profile P --rpc-stdio</code> 会把 <code>rpc-server</code> 行改写成 <code>{stdio: true, uds: null, ws: null}</code>，这样同一台机器上的第二个内核就不会争抢 socket。配置档里必须有 <code>rpc-server</code> 行，否则命令失败。由于 stdout 现在被协议占用，内核把插件表和停止消息打印到 stderr。SDK 的 <code>Client.from_streams</code> 封装了这样一对管道。</p>
+
+  <h2>对称的连接</h2>
+  <p>两侧都可以发请求。客户端调用内核，内核也在同一条连接上回调客户端。内核发起的请求有两种：<code>capability/execute</code> 和 <code>approval/request</code>。内核给自己的请求 id 编成字符串（<code>k0</code>、<code>k1</code> 等），所以不会与客户端的整数 id 冲突。内核还会推送通知：<code>brain/turn</code>、<code>brain/steer</code>、<code>brain/interrupt</code>、<code>plugin/state</code>、<code>event</code>、<code>approval/detached</code>、<code>capability/cancel</code> 和 <code>shutdown</code>。</p>
+  <p>下面几条机制值得了解，都出自 <code>crates/oeh-rpc/src/conn.rs</code>：</p>
+  <ul>
+    <li><strong>并发请求。</strong>每个收到的请求在自己的任务里运行，所以慢的 <code>turn/propose</code> 不会阻塞同一连接上的心跳。处理函数 panic 时，应答 <code>INTERNAL</code>。</li>
+    <li><strong>有序通知。</strong>客户端的通知在读循环里按到达顺序处理。</li>
+    <li><strong>有界队列。</strong>每个连接有一个容量 4,096 行的出站队列。队列满时，内核关闭连接并记录 <code>health/rpc_backpressure</code>。一次写入超过 5 秒，也会结束连接。</li>
+    <li><strong>反向请求快速失败。</strong>内核向已关闭或正在排空的连接发请求，会立即以 <code>REFUSED</code> 失败。没有显式超时的话，最多等 60 秒，然后以 <code>TIMEOUT</code> 失败。</li>
+    <li><strong>名称由内核给出。</strong>连接在注册插件或挂接脑之前叫 <code>conn-&lt;id&gt;</code>，之后改用插件或脑的名字。这个名字出现在世界日志里，也出现在该连接所发事件的 <code>source</code> 中，形式为 <code>rpc:&lt;name&gt;</code>。调用方不能自己选 source。</li>
+  </ul>
+
+  <h2>按角色划分的方法</h2>
+  <p>这张表列出 <code>method::ALL</code> 中的每个名字。“客户端到内核”是客户端发起的调用。“内核到客户端”是内核发起的调用，发往拥有相关对象的那条连接。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>方法</th><th>方向</th><th>类型</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td colspan="4"><strong>插件或适配器（adapter）</strong></td></tr>
+      <tr><td><code>plugin/register</code></td><td>客户端到内核</td><td>请求</td><td>发送清单和能力声明。内核新增一根纤程，回复 <code>fiber_id</code>、<code>state</code>、流通道和心跳周期。</td></tr>
+      <tr><td><code>plugin/heartbeat</code></td><td>客户端到内核</td><td>请求</td><td>续期纤程的期限。只有注册它的连接才能续期。</td></tr>
+      <tr><td><code>plugin/unregister</code></td><td>客户端到内核</td><td>请求</td><td>释放纤程。内核处理完毕后才回复。</td></tr>
+      <tr><td><code>plugin/state</code></td><td>内核到客户端</td><td>通知</td><td>某根纤程的状态变了。发给所有连接，不只是所有者。</td></tr>
+      <tr><td><code>capability/execute</code></td><td>内核到客户端</td><td>请求</td><td>执行一个已准入的提案。客户端先答 <code>{accepted}</code>，之后单独汇报结果。</td></tr>
+      <tr><td><code>capability/heartbeat</code></td><td>客户端到内核</td><td>通知</td><td>维持一次正在运行的执行（<code>exec_id</code>）的租约。</td></tr>
+      <tr><td><code>capability/result</code></td><td>客户端到内核</td><td>通知</td><td>最终的 <code>{exec_id, ok, result, error}</code>。同一个 id 的第二个结果会被丢弃。</td></tr>
+      <tr><td><code>capability/cancel</code></td><td>内核到客户端</td><td>通知</td><td>停止执行：被取消，或租约过期。</td></tr>
+      <tr><td><code>event/emit</code></td><td>客户端到内核</td><td>请求</td><td>向世界日志追加一个事件，并返回它的 <code>seq</code>。任何连接都可以调用。</td></tr>
+      <tr><td colspan="4"><strong>脑（brain）</strong></td></tr>
+      <tr><td><code>brain/attach</code></td><td>客户端到内核</td><td>请求</td><td>带着唤醒策略，成为某个 <code>brain_id</code> 的提供方。该连接拥有这个脑，直到它挂断或断开。回复：日志游标。</td></tr>
+      <tr><td><code>brain/detach</code></td><td>客户端到内核</td><td>请求</td><td>交还脑。只有所有者连接能做。</td></tr>
+      <tr><td><code>brain/turn</code></td><td>内核到客户端</td><td>通知</td><td>一个回合开始：<code>brain_id</code>、<code>turn</code>、<code>trace_id</code>、<code>observation</code>。</td></tr>
+      <tr><td><code>brain/steer</code></td><td>内核到客户端</td><td>通知</td><td>给正在运行的回合送去新的观测。</td></tr>
+      <tr><td><code>brain/interrupt</code></td><td>内核到客户端</td><td>通知</td><td>正在运行的回合被打断了。</td></tr>
+      <tr><td><code>turn/propose</code></td><td>客户端到内核</td><td>请求</td><td>在回合内提议一次能力调用。回复要等整条准入链走完，内含 <code>proposal_id</code> 和 <code>outcome</code>。</td></tr>
+      <tr><td><code>turn/say</code></td><td>客户端到内核</td><td>请求</td><td>针对内置 <code>say</code> 能力的提案。</td></tr>
+      <tr><td><code>turn/ask_human</code></td><td>客户端到内核</td><td>请求</td><td>针对内置 <code>ask_human</code> 能力的提案。</td></tr>
+      <tr><td><code>turn/done</code></td><td>客户端到内核</td><td>请求</td><td>结束回合。对同一回合再调一次会得到 <code>NOT_ATTACHED</code>。</td></tr>
+      <tr><td colspan="4"><strong>审批方</strong></td></tr>
+      <tr><td><code>approval/attach</code></td><td>客户端到内核</td><td>请求</td><td>成为审批服务。可被抢占：后来的 attach 会取代先前的。</td></tr>
+      <tr><td><code>approval/detach</code></td><td>客户端到内核</td><td>请求</td><td>交还这个角色。此后每个 <code>Ask</code> 都变成 <code>Deny</code>。</td></tr>
+      <tr><td><code>approval/request</code></td><td>内核到客户端</td><td>请求</td><td>请求对一个提案作出决定。答复是 <code>{decision: "allow" or "deny", by, reason}</code>。</td></tr>
+      <tr><td><code>approval/detached</code></td><td>内核到客户端</td><td>通知</td><td>另一条连接接管了。目前唯一的原因是 <code>replaced</code>。</td></tr>
+      <tr><td colspan="4"><strong>观察者与操作员</strong>（任何连接）</td></tr>
+      <tr><td><code>robot/capabilities</code></td><td>客户端到内核</td><td>请求</td><td>能力面的快照，每一项带有 <code>provider</code> 和 <code>overridable</code> 标志。</td></tr>
+      <tr><td><code>robot/state</code></td><td>客户端到内核</td><td>请求</td><td>状态机的状态（例如 <code>"STANDING"</code>）、提炼状态快照和内核时间。</td></tr>
+      <tr><td><code>robot/health</code></td><td>客户端到内核</td><td>请求</td><td>纤程、带帧数和帧龄的流、日志落盘错误、被丢弃的脑事件、连接数。</td></tr>
+      <tr><td><code>stream/list</code></td><td>客户端到内核</td><td>请求</td><td>已声明的流。只有声明，没有帧。</td></tr>
+      <tr><td><code>stream/subscribe</code></td><td>客户端到内核</td><td>请求</td><td>给出某个流的共享内存通道名。见下文的帧通道。</td></tr>
+      <tr><td><code>log/tail</code></td><td>客户端到内核</td><td>请求</td><td>订阅世界日志事件，可用最多 16 个 kind 前缀过滤。事件随后以 <code>event</code> 通知到达。</td></tr>
+      <tr><td><code>event</code></td><td>内核到客户端</td><td>通知</td><td>一个世界事件，只发给调用过 <code>log/tail</code> 的连接。</td></tr>
+      <tr><td><code>log/replay</code></td><td>客户端到内核</td><td>请求</td><td>从磁盘日志读取一页历史事件。</td></tr>
+      <tr><td><code>log/flush</code></td><td>客户端到内核</td><td>请求</td><td>把缓冲的日志条目写入磁盘。</td></tr>
+      <tr><td><code>brain/cursor</code></td><td>客户端到内核</td><td>请求</td><td>某个脑的日志游标和状态（<code>idle</code>、<code>running</code>、<code>maintenance</code>）。</td></tr>
+      <tr><td><code>brain/wake_policy/update</code></td><td>客户端到内核</td><td>请求</td><td>替换某个脑的唤醒策略。已经路由出去的事件仍按旧策略处理。</td></tr>
+      <tr><td><code>brain/inject</code></td><td>客户端到内核</td><td>请求</td><td>向某个脑的上下文放入一行文本（最多 4,096 字节）。回复：该事件的 <code>seq</code>。</td></tr>
+      <tr><td><code>turn/steer</code></td><td>客户端到内核</td><td>请求</td><td>对某个脑的定向引导。脑在运行时，它以 <code>brain/steer</code> 送达；脑空闲时，它用一条 <code>brain/turn</code> 唤醒脑。</td></tr>
+      <tr><td><code>turn/interrupt</code></td><td>客户端到内核</td><td>请求</td><td>打断某个脑正在运行的回合。</td></tr>
+      <tr><td><code>shutdown</code></td><td>内核到客户端</td><td>通知</td><td>内核正在停止，或拒绝了这条连接。带有 <code>reason</code>。</td></tr>
+    </tbody>
+  </table></div>
+  <p>所有权按连接强制检查。<code>brain/detach</code>、<code>approval/detach</code>、<code>plugin/heartbeat</code> 和 <code>plugin/unregister</code> 只作用于调用连接自己持有的对象，否则答 <code>NOT_ATTACHED</code>。<code>turn/propose</code>、<code>turn/say</code>、<code>turn/ask_human</code> 和 <code>turn/done</code> 需要回合句柄，而只有脑自己的连接才有。引导、打断、注入和唤醒策略这几个调用对任何连接开放，因为不挂接脑的控制台也要用到它们。</p>
+  <p><code>event/emit</code> 会拒绝内核自己写的那些 kind：<code>act/</code> 和 <code>capability/</code> 下的全部，以及 <code>safety/fsm</code>、<code>safety/tamper_attempt</code>、<code>safety/adapter_lost</code> 和 <code>safety/auth_refused</code>。拒绝时返回 <code>REFUSED</code>。没有这项检查，客户端就能伪造规则和审计所信任的记录。</p>
+
+  <h2>远程插件</h2>
+  <p>调用 <code>plugin/register</code> 的进程会成为一根纤程，与编译进内核的插件处在同一个扁平列表里（<code>crates/oeh-rpc/src/handlers/plugin.rs</code>、<code>remote.rs</code>）。内核对待它的清单与其他插件一样：<code>inject</code> 决定它何时可以激活，<code>provide</code> 决定谁能在它之后激活。这是边界上唯一会改变内核插件树的方法。</p>
+  <figure>
+    <svg viewBox="0 0 880 440" role="img" aria-label="左侧的插件进程与右侧的内核之间的时序图。插件先注册并收到纤程 id，然后发送 plugin/heartbeat 请求。内核发送 capability/execute，插件接受，随后发送 capability/heartbeat 和 capability/result 通知。内核可以发送 capability/cancel。">
+      <defs>
+        <marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2">
+        <rect x="70" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-surfaces) 12%, var(--surface));stroke:var(--l-surfaces)"/>
+        <rect x="640" y="14" width="170" height="36" rx="8" style="fill:color-mix(in srgb, var(--l-control) 12%, var(--surface));stroke:var(--l-control)"/>
+      </g>
+      <g font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">
+        <text x="155" y="37">插件进程</text><text x="725" y="37">内核（rpc-server）</text>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="3 5" stroke-opacity="0.5">
+        <line x1="155" y1="50" x2="155" y2="425"/><line x1="725" y1="50" x2="725" y2="425"/>
+      </g>
+      <g stroke="currentColor" stroke-width="1" stroke-dasharray="2 6" stroke-opacity="0.3">
+        <line x1="20" y1="148" x2="860" y2="148"/><line x1="20" y1="226" x2="860" y2="226"/><line x1="20" y1="380" x2="860" y2="380"/>
+      </g>
+      <g font-size="11" font-weight="600" letter-spacing="1.2" fill="currentColor" opacity="0.7">
+        <text x="20" y="76">注册</text><text x="20" y="164">保活</text><text x="20" y="242">执行</text><text x="20" y="396">取消</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#pa)">
+        <path d="M160 96H718"/>
+        <path d="M720 126H162" stroke-dasharray="5 4"/>
+        <path d="M160 184H718"/>
+        <path d="M720 210H162" stroke-dasharray="5 4"/>
+        <path d="M720 262H162"/>
+        <path d="M160 292H718" stroke-dasharray="5 4"/>
+        <path d="M160 322H718"/>
+        <path d="M160 352H718"/>
+        <path d="M720 406H162"/>
+      </g>
+      <g font-size="12" text-anchor="middle" fill="currentColor">
+        <text x="440" y="88" class="mono">plugin/register</text>
+        <text x="440" y="118">fiber_id、state、流通道、heartbeat_ms</text>
+        <text x="440" y="176" class="mono">plugin/heartbeat</text>
+        <text x="440" y="202">空结果。SDK 每 heartbeat_ms / 2 发一次</text>
+        <text x="440" y="254" class="mono">capability/execute</text>
+        <text x="440" y="284">{accepted: true}</text>
+        <text x="440" y="314" class="mono">capability/heartbeat</text>
+        <text x="440" y="344" class="mono">capability/result</text>
+        <text x="440" y="398" class="mono">capability/cancel</text>
+      </g>
+      <g font-size="11" fill="currentColor" opacity="0.8">
+        <text x="440" y="75" text-anchor="middle">清单、能力、heartbeat_ms</text>
+        <text x="440" y="241" text-anchor="middle">exec_id、params、proposal、lease_ttl_s</text>
+        <text x="440" y="331" text-anchor="middle">通知，处理函数运行期间发送</text>
+        <text x="440" y="361" text-anchor="middle">通知：exec_id、ok、result、error</text>
+        <text x="440" y="418" text-anchor="middle">通知，仅在取消或租约过期时发送</text>
+      </g>
+    </svg>
+    <figcaption>一个远程插件在其连接上的交互。实线箭头是请求或通知，虚线箭头是回复。插件用 <code>plugin/heartbeat</code> 让纤程保持存活；每次执行有自己的租约，由 <code>capability/heartbeat</code> 维持。</figcaption>
+  </figure>
+
+  <h3>注册</h3>
+  <p>内核在创建任何东西之前先检查这次调用。请求有误时答 <code>INVALID_PARAMS</code>，状态可能会变化时答 <code>REFUSED</code>。检查项如下：</p>
+  <ul>
+    <li>序列化后的 params 不超过 256 KiB，清单名称不为空。</li>
+    <li>streams、capabilities、<code>inject</code> 和 <code>provide</code> 各自最多 64 项。每个流的 <code>nominal_hz</code> 是有限值，且在 (0, 20,000] 内。</li>
+    <li><code>class</code> 和 <code>risk_level</code> 使用小写的线上名称（<code>motion</code>、<code>speech</code>、<code>query</code>、<code>control</code>；<code>none</code>、<code>low</code>、<code>medium</code>、<code>high</code>）。拼写错误会让调用失败，不会产生失败状态的纤程。</li>
+    <li><code>provide</code> 不能写内核服务的名字：<code>kernel</code>, <code>clock</code>, <code>world-log</code>, <code>frame-store</code>, <code>state</code>, <code>brains</code>, <code>admission</code>, <code>predictor</code>, <code>approval</code>, <code>rpc-server</code>。</li>
+    <li>一条连接最多持有 16 个活动插件，且不能两次注册同一个名字。</li>
+    <li>整个注册有 5,000 ms 的预算（<code>register_timeout_ms</code>）。超出后调用以 <code>REFUSED</code> 失败，内核会释放它已经加入的所有纤程，所以重试时面对的是干净的树（<code>crates/oeh-rpc/tests/register_budget.rs</code>）。</li>
+  </ul>
+  <p>客户端不能为自己的能力声称权限。无论声明里写了什么，内核都按清单名称填写 <code>provider</code>，并把 <code>overridable</code> 设为 false。成功回复里的 <code>state</code> 为 <code>failed</code>，表示内核收下了这一行，但无法激活它。回复里仍带有 <code>fiber_id</code>，客户端可以据此注销。</p>
+
+  <h3>心跳与释放</h3>
+  <p>客户端在 <code>plugin/register</code> 里提议心跳周期，0 表示用内核默认的 1,000 ms（<code>heartbeat_ms</code>，位于 <code>rpc-server</code> 配置中）。每次 <code>plugin/heartbeat</code> 把纤程的期限推到从现在起三个周期之后。监控任务每半个周期扫描一次，间隔限制在 10 ms 到 5 s 之间。期限一过，内核依次做三件事：</p>
+  <ol class="steps">
+    <li><div><strong>通告。</strong>向所有连接发送 <code>plugin/state</code>，带 <code>state: "disposed"</code> 和 <code>error: "heartbeat timeout"</code>。</div></li>
+    <li><div><strong>记录。</strong>追加一个 <code>health/plugin_heartbeat_timeout</code> 事件。</div></li>
+    <li><div><strong>释放。</strong>释放纤程。它注册过的一切按相反顺序撤销：它的流、它的能力、它提供的服务。</div></li>
+  </ol>
+  <p>客户端调用 <code>plugin/unregister</code> 也走同样的释放，连接断开则通过连接的关闭钩子触发。三条路径终止于同一个释放过程，所以清理代码只有一份。</p>
+
+  <h3>执行与断连</h3>
+  <p>要运行一个已准入的运动，内核发送 <code>capability/execute</code>，参数是经规则链钳制后的值。按约定 <code>params</code> 等于 <code>proposal.params</code>，所以执行器读哪一个，看到的都是检查过的值。客户端必须答复 <code>{accepted: true}</code>，时限是 <code>execute_accept_ms</code>（默认 2,000 ms），否则这次执行失败。随后客户端开始干活，运行期间发送 <code>capability/heartbeat</code>，结束时发送 <code>capability/result</code>。取消时，内核发送 <code>capability/cancel</code>，并等待 <code>cancel_grace_ms</code>（500 ms）让真实结果到达，然后才写下自己判定的结果。</p>
+  <p>如果连接在运动中途断开，内核不会等租约。它立即以 <code>adapter disconnected</code> 为原因取消正在运行的执行，释放运动槽，并记录 <code>safety/adapter_lost</code>，写明插件和受影响的执行。脑看到的是 <code>cancelled</code>，不是失败。<code>crates/oeh-rpc/tests/disconnect_release.rs</code> 的检查方法是：事后提议一次 <code>walk</code>，确认没有出现 <code>act/preempted</code>，说明槽已空出。</p>
+  <p>同一个关闭钩子还会归还连接持有的其余一切：它的脑被撤下，它的 <code>log/tail</code> 观察者被移除，它的审批服务被释放，它的纤程被释放。</p>
+
+  <h2>帧走另一条路</h2>
+  <p>帧从不以 JSON-RPC 传输。500 Hz 的状态流会淹没承载提案和审批的连接。协议只给出通道名，字节则通过 iceoryx2 共享内存传送（<code>crates/oeh-rpc/src/frames.rs</code>）。</p>
+  <ul>
+    <li><strong>通道名。</strong><code>oeh/&lt;run_tag&gt;/&lt;stream_id&gt;</code>，通知服务位于 <code>.../ev</code>。run tag 取配置键 <code>run_tag</code>，没有的话取世界日志运行目录的名字，再没有就用 <code>local-&lt;pid&gt;</code>。服务名是机器全局的，所以同一台主机上的两个内核需要不同的 tag。客户端从回复里取得名字，不自己拼。</li>
+    <li><strong>插件到内核（入口）。</strong>对 <code>plugin/register</code> 中声明的每个流，内核启动一个线程读取插件的通道，把样本摄入帧存储。对上层而言，这个流和进程内驱动产生的流没有区别。</li>
+    <li><strong>内核到客户端（出口）。</strong><code>stream/subscribe</code> 返回 <code>{stream_id, channel, schema_id}</code>。对于内核内部产生的流，首次使用时会启动一个出口线程。远程插件发布的流本来就有自己的通道，所以内核返回那个名字，不启动任何东西。一个流不会两者兼有，否则内核会收到自己的帧。</li>
+    <li><strong>大小。</strong>内核的出口发布者默认接收最大 1 MiB 的帧（<code>frames.max_bytes</code>），更大的会被丢弃。</li>
+  </ul>
+
+  <h2>错误与限制</h2>
+  <p>错误码定义在 <code>oeh_proto::rpc::code</code> 中，在 <code>oeh_sdk.protocol.code</code> 中有镜像。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>错误码</th><th>名称</th><th>触发条件</th></tr></thead>
+    <tbody>
+      <tr><td class="num">-32700</td><td><code>PARSE</code></td><td>该行不是合法的 JSON。</td></tr>
+      <tr><td class="num">-32600</td><td><code>INVALID_REQUEST</code></td><td>空行、<code>jsonrpc</code> 错误、<code>id</code> 类型不对，或无法识别的信封。</td></tr>
+      <tr><td class="num">-32601</td><td><code>METHOD_NOT_FOUND</code></td><td>请求的方法未知。message 就是方法名。</td></tr>
+      <tr><td class="num">-32602</td><td><code>INVALID_PARAMS</code></td><td><code>params</code> 与方法不符，或超出了某项限制。<code>data</code> 中有详情。</td></tr>
+      <tr><td class="num">-32603</td><td><code>INTERNAL</code></td><td>处理函数 panic，或结果无法编码。</td></tr>
+      <tr><td class="num">-32000</td><td><code>KERNEL_GONE</code></td><td>内核的操作通道已关闭。不要重试。SDK 自己的连接关闭时也用这个码。</td></tr>
+      <tr><td class="num">-32001</td><td><code>NOT_ATTACHED</code></td><td>这条连接没有持有对应的脑、回合、纤程或审批服务，或者流未知。</td></tr>
+      <tr><td class="num">-32002</td><td><code>REFUSED</code></td><td>策略性的拒绝：保留的事件 kind、重复注册、超出预算、连接已关闭。</td></tr>
+      <tr><td class="num">-32003</td><td><code>TIMEOUT</code></td><td>请求超时。</td></tr>
+    </tbody>
+  </table></div>
+  <p>规则拒绝一个提案不算错误。<code>turn/propose</code> 会成功返回，它的 <code>outcome</code> 写着 <code>refused</code> 并附上原因。</p>
+  <p>其他限制的默认值，都是 <code>rpc-server</code> 行的键：</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>键</th><th>默认值</th><th>约束对象</th></tr></thead>
+    <tbody>
+      <tr><td><code>max_event_bytes</code></td><td class="num">65,536</td><td><code>event/emit</code> 在日志中占用的字节数：载荷加上 <code>kind</code>、<code>collapse_key</code>、<code>trace_id</code>。这三个字符串各自还限制在 256 字节以内。</td></tr>
+      <tr><td><code>max_replay_page</code></td><td class="num">4,096</td><td>每次 <code>log/replay</code> 返回的事件数。更大的 <code>limit</code> 会被钳制。<code>done: false</code> 表示还有剩余。</td></tr>
+      <tr><td><code>max_connections</code></td><td class="num">256</td><td>活动连接数。</td></tr>
+      <tr><td><code>max_fibers_per_conn</code></td><td class="num">16</td><td>每条连接的插件数。</td></tr>
+    </tbody>
+  </table></div>
+  <p><code>log/tail</code> 在订阅时最多回放最近的 1,024 个事件，并在 <code>from</code> 中报告起点。更早的历史要用 <code>log/replay</code> 取，它的 <code>dir</code> 必须是日志根目录下的相对 run tag。</p>
+
+  <h2>Python SDK</h2>
+  <p><code>python/oeh-sdk</code> 没有运行时依赖，基于 asyncio。它用 <code>Client.connect_uds</code> 通过 Unix socket 连接，或用 <code>Client.from_streams</code> 通过任意一对流连接。它不支持 WebSocket。这个包导出下面四个角色，另有 <code>RpcError</code>、<code>StreamDecl</code>、<code>CapabilityDecl</code>、<code>ExecCtx</code>、<code>TurnCtx</code>、<code>StreamChannel</code>、方法表（<code>METHODS</code>、<code>PARAMS</code>、<code>RESULTS</code>、<code>code</code>）和 <code>protocol</code> 模块。帧传输在 <code>oeh_sdk.frames</code> 中（<code>FramePublisher</code>、<code>FrameSubscriber</code>），它需要 <code>frames</code> extra，要单独导入。</p>
+  <div class="cards two">
+    <div class="card"><h3>Client</h3><p>连接本身。<code>call</code> 发送请求，失败时抛出 <code>RpcError</code>。<code>notify</code> 发送通知。<code>on_request</code> 应答内核的请求，并替换先前的处理函数。<code>on_notification</code> 订阅内核的通知，可以调用多次。</p></div>
+    <div class="card"><h3>Plugin</h3><p>远程纤程。<code>capability</code> 装饰器声明一个能力及其处理函数。<code>register</code> 先发送清单，再启动心跳。<code>unregister</code> 会等内核处理完。<code>disposed</code> 是一个事件，内核释放纤程时被置位。</p></div>
+    <div class="card"><h3>Brain</h3><p>重写 <code>on_turn</code>，也可以选择重写 <code>on_steer</code> 和 <code>on_interrupt</code>。<code>attach</code> 返回游标。回合上下文 <code>TurnCtx</code> 提供 <code>propose</code>、<code>say</code>、<code>ask_human</code> 和 <code>done</code>。</p></div>
+    <div class="card"><h3>Approver</h3><p>重写 <code>decide</code>，它返回 <code>(allow, reason)</code>。默认是拒绝。<code>attach</code> 接管审批角色，别的连接接管时会调用 <code>on_detached</code>。</p></div>
+  </div>
+
+  <h3>Client</h3>
+  <pre><code>import asyncio
+from oeh_sdk import Client
+
+async def main():
+    client = await Client.connect_uds("./run/oeh.sock")
+    print((await client.call("robot/state"))["fsm"])   # "STANDING"
+    client.on_notification("event", lambda ev: print(ev["kind"]))
+    await client.call("log/tail", {"prefixes": ["obs", "act"]})
+    await client.closed.wait()
+
+asyncio.run(main())</code></pre>
+
+  <h3>Plugin</h3>
+  <p>SDK 中一个 <code>Plugin</code> 独占一个 <code>Client</code>，因为 <code>capability/execute</code> 在每条连接上只有一个处理函数。内核本身允许一条连接上有多根纤程。在已占用的连接上第二次 <code>register</code> 会抛出 <code>RuntimeError</code>。</p>
+  <pre><code>from oeh_sdk import Plugin, StreamDecl
+
+p = Plugin(name="py-arm", provide=["adapter.arm"],
+           streams=[StreamDecl("arm_state", "oeh.ArmState", 50.0)],
+           heartbeat_ms=1000)
+
+@p.capability("wave", "motion", "low", {"type": "object"}, lease_ttl_s=2.0)
+async def wave(params, ctx):
+    ctx.heartbeat()                 # hold the lease while you work
+    if ctx.cancelled.is_set():      # e-stop, interrupt, expired lease
+        return {"stopped": True}
+    return {"waved": params["times"]}
+
+await p.register(client)
+channel = p.channels["arm_state"].channel   # publish frames here
+await p.disposed.wait()                     # the kernel disposed the fiber</code></pre>
+  <p>SDK 先接受这次执行，再在一个任务里运行处理函数。处理函数返回时，它发送 <code>capability/result</code>，其中 <code>ok: true</code>；处理函数抛出异常时，发送 <code>ok: false</code>，并附上异常的 <code>repr</code>。<code>ctx.cancelled</code> 在 <code>capability/cancel</code> 到达时被置位。如何停下由处理函数决定，内核会在宽限期内等待真实结果。心跳循环每 <code>heartbeat_ms / 2</code> 跳一次，连续三次心跳失败后放弃。内核答 <code>NOT_ATTACHED</code> 或 <code>REFUSED</code> 时，它会立即把插件标为已释放。</p>
+
+  <h3>Brain</h3>
+  <pre><code>from oeh_sdk import Brain
+
+class Fast(Brain):
+    brain_id = "fast"
+    wake_policy = {"default": "accumulate", "rules": {"obs/person": "wake"}}
+
+    async def on_turn(self, turn):
+        out = await turn.propose("walk", {"vx": 0.2, "duration_s": 1.0})
+        if out["outcome"] == "refused":
+            await turn.say(f"I cannot: {out['reason']}")
+        await turn.done()
+
+    async def on_steer(self, observation): ...
+    async def on_interrupt(self): ...
+
+await Fast().attach(client)</code></pre>
+  <p>唤醒策略的动作取 <code>ignore</code>、<code>accumulate</code>、<code>wake</code>、<code>steer</code>、<code>interrupt</code> 之一。内核会拒绝策略中的未知键。<code>propose</code> 返回结果对象：<code>executed</code> 带一个 result，或者 <code>refused</code>、<code>failed</code>、<code>cancelled</code>、<code>preempted</code> 带一个原因。如果 <code>on_turn</code> 抛出异常，SDK 会自己用 <code>turn/done</code> 结束回合，原因里只写异常的类型名。脑在内核里的行为见<a href="brains.zh.html">脑的契约与原生循环</a>。</p>
+
+  <h3>Approver</h3>
+  <pre><code>from oeh_sdk import Approver
+
+class Console(Approver):
+    name = "operator-1"
+
+    async def decide(self, request):
+        return (True, "looks safe")     # (allow, reason)
+
+await Console().attach(client)</code></pre>
+  <p>请求字典包含 <code>ask_id</code>、<code>proposal</code>、<code>spec</code>、<code>reason</code> 和 <code>trace</code>。审批方联系不上、响应太慢或格式错误时，内核一律当作拒绝。对于被放弃的提问，内核不会发取消，所以控制台必须自己给提示设超时。<a href="admission.zh.html">准入与执行</a>说明了这个决定在链中的位置。</p>
+
+  <h3>SDK 如何测试</h3>
+  <p><code>tests/test_protocol.py</code> 遍历共享的 fixture，Rust 与 Python 的方法列表不一致时就失败。其余每个测试都在临时目录里用 <code>oeh run --profile profiles/dev-mock-rpc.yaml</code> 启动一个真实内核，并通过真实 socket 连接它。</p>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="k" href="kernel.zh.html"><b>内核装配</b><span>远程插件所加入的纤程。</span></a>
+    <a class="b" href="brains.zh.html"><b>脑的契约与原生循环</b><span>脑如何处理一个回合。</span></a>
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>turn/propose 之后发生什么。</span></a>
+    <a class="s" href="adapters.zh.html"><b>适配器与能力</b><span>远程插件声明什么、执行什么。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

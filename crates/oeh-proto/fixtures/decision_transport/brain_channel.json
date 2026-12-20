@@ -1,0 +1,17 @@
+{
+  "about": "Shared decision.transport fixture (docs/plugin-protocol.md R13.4), read by the Rust and the Python tests alike: crates/oeh-proto/src/transport_table.rs, crates/oeh-brain/src/builtin/teacher_brain.rs, python/oeh-policy/tests/test_decision_transport_fixtures.py. Each case is a review.teacher.api value. `transport`: the table entry whose capabilities the name reads (null: the table's `unknown`, which allows nothing). `brain_channel`: whether review.teacher.channel brain admits it (Python validate_review, oeh-brain's brain-teacher row). Every transport of crates/oeh-proto/generated/decision-transports.json appears, in the table's order; a transport added to the table is added here, and a change of brain_channel changes this file and the Rust lane in the same PR.",
+  "cases": [
+    {"api": "codex_app_server", "transport": "codex_app_server", "brain_channel": true},
+    {"api": "openai_responses", "transport": "openai_responses", "brain_channel": false},
+    {"api": "anthropic_messages", "transport": "anthropic_messages", "brain_channel": false},
+    {"api": "claude_code", "transport": "claude_code", "brain_channel": false},
+    {"api": "openai_chat", "transport": "openai_chat", "brain_channel": false},
+    {"api": "dsh", "transport": "dsh", "brain_channel": false},
+    {"api": "decision.transport.codex_app_server", "transport": null, "brain_channel": false},
+    {"api": "Codex_App_Server", "transport": null, "brain_channel": false},
+    {"api": "codex_app_server ", "transport": null, "brain_channel": false},
+    {"api": "", "transport": null, "brain_channel": false},
+    {"api": 7, "transport": null, "brain_channel": false},
+    {"api": null, "transport": null, "brain_channel": false}
+  ]
+}

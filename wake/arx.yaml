@@ -1,0 +1,46 @@
+# Wake policy for the RoboDojo ARX-X5 manipulation brain.
+#
+# A new file rather than an edit to `wake/fast.yaml` / `wake/slow.yaml`: those two are
+# shared by every G1 bundle and route G1 event kinds (`obs/person`, `obs/gesture`,
+# `obs/surprise`) that nothing on this route ever emits.
+#
+# Lookup is EXACT kind → `<prefix>/*` → `default`, and nothing else — there is no suffix
+# globbing (`oeh_kernel::wake::WakePolicy::action_for`). Each of the eight new kinds
+# therefore needs its own row; `obs/arx_x5_*` would never match anything.
+#
+# `interrupt` is never rate-limited. `steer` injects into an open turn, but at an IDLE
+# brain it degrades to opening a turn and is then subject to the budget below.
+default: accumulate
+rules:
+  # The ledger lands ~70 times an episode plus once per registration. It is the brain's
+  # background state, not news: it accumulates and is read off `state` at the next turn.
+  obs/arx_x5_ledger: accumulate
+  obs/arx_x5_placement_sample: accumulate
+  # The gripper is commanded closed and measures empty: the grasp failed or the object is
+  # already gone. Every plan built on "I am holding it" is now wrong.
+  obs/grasp_empty: wake
+  # The hold is degrading mid-carry. The brain is usually already in a turn issuing the
+  # next 3 cm increment; `steer` puts it in front of that decision instead of after it.
+  obs/hold_slip: steer
+  # A subgoal just became protected. Nothing to decide right now — the keep-out is enforced
+  # by `rule-keepout` whether or not the brain ever reads this.
+  obs/placement_verified: accumulate
+  # A release did not stick. This one needs a plan change (re-grasp, re-place), so wake.
+  obs/placement_failed: wake
+  # 300 / 150 / 120 native steps left. Steer, so the mark reaches a brain that is in the
+  # middle of planning the next object rather than after it has committed to one.
+  health/native_budget: steer
+  # The episode is over natively. Nothing the brain proposes after this can change the
+  # score; the only useful next action is `finish`.
+  safety/native_terminal: interrupt
+  safety/estop: interrupt
+  # A refusal carries the rule's reason, and on this route that reason is almost always
+  # actionable by the brain itself (slow down, do not rotate, return to start first).
+  act/refused: steer
+  brain/*: ignore
+  plugin/*: ignore
+  capability/*: ignore
+# `min_interval_ms` is 1000, not `wake/fast.yaml`'s 500: a turn here is a model call plus
+# depth queries plus a multi-second analytic primitive, so a 500 ms floor would only ever
+# burn the consecutive-wake budget without the brain having done anything in between.
+budget: { max_consecutive_wakes: 3, min_interval_ms: 1000 }

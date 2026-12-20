@@ -1,0 +1,10 @@
+default: accumulate
+rules:
+  obs/surprise: wake
+  act/refused: wake
+  brain/ask: wake
+  safety/estop: interrupt
+  brain/*: ignore
+  plugin/*: ignore
+  capability/*: ignore
+budget: { max_consecutive_wakes: 2, min_interval_ms: 5000 }

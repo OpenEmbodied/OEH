@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/XPolicyLab/XPolicyLab",
+  "commit": "53c5da5a01bc720d1cf0e6ab6ed212e8cef0eda2",
+  "license": "Apache-2.0",
+  "files_sha256": {
+    "client_server/ws/protocol/codec.py": "8a97ef7e102fd954c266352d81eaceef0f1b0f5504571c03037683efe387865a",
+    "client_server/ws/protocol/schemas.py": "f1ca82eafa8dcad6d968508adb51c25342b291f7b1c553fff305c381a6098bd0",
+    "client_server/ws/protocol/exceptions.py": "73161f4cdcc7ffc8a87cec94f5459bfcb9113076be272d6cb2a3ff8d69e0c6ce",
+    "client_server/ws/protocol/messages.py": "d05c8cbc20e0cbe1502551864907f25897035993f920748c9290c944c959eab7",
+    "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  }
+}

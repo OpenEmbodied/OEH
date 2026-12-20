@@ -1,0 +1,23 @@
+# RoboDojo ARX-X5, STRICT EVALUATION lane / 严格评测
+#
+# The task's own `step_lim`, one attempt, no `reset`. This is the lane whose numbers may
+# be quoted; `profiles/robodojo-explore.yaml` is not.
+#
+# Everything that makes this the evaluation lane is already the bundle's default —
+# `rule-mode.mode: evaluation`, `rule-keepout.verdict: deny`, `rule-whitelist.allowed`
+# without `arx_x5_reset`. The one line below is the only difference from the bundle.
+bundles: [robodojo-arx-x5]
+patch:
+  - insert:
+      # `allow: false` is written out ON PURPOSE. It is not "the default, restated": with
+      # it, ANY `Ask` still standing at the end of the chain is a refusal rather than a
+      # silent wave-through — INCLUDING the chain's own initial
+      # `Ask{"missing required rules: …"}` when a rule named in `admission.required_rules`
+      # failed to join the chain. That is the fail-closed this lane needs. Leaving the row
+      # out entirely would instead leave the `Ask` unanswered until a human attaches, which
+      # on an unattended box is a hang, not a safeguard.
+      #
+      # NOT how "evaluation" is expressed: `rule-run-mode: confirm`. Combined with
+      # `allow: false` that turns every single motion proposal into a refusal and the
+      # episode scores zero for a configuration reason.
+      - { id: approval-auto, config: { allow: false } }

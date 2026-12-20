@@ -1,0 +1,5 @@
+#!/bin/sh
+# Cached compact status only: no model calls or log scans.
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export PYTHONPATH="$root/python/oeh-eval${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m oeh_eval.progress "$@"

@@ -1,0 +1,55 @@
+{
+  "OpenWAM": {
+    "commit": "fa431ecd893ee706883e64fe5fe1464ec8cd928d",
+    "files": {
+      "LICENSE": "a41e2fae9915ae56028f8dbd0bf27995f1907613cbcd2d81a61b010ad34e9fe9",
+      "benchmarks/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "benchmarks/robotwin/eval_policy_wrapper.py": "678f8dd11065fc4938e1e40e12aff31ea73709edb10c172a8493f4a71f8fefd5",
+      "benchmarks/robotwin/openwam2robotwin_interface.py": "3329d6b1c559646395d65f6d4521720ac83ce95a7f8ebbdfecf486a254e423b7",
+      "benchmarks/robotwin/policy_config.yml": "583aaf8084e20b752d5861a9e6a06005e7acb374efda52d8150b2d9b228cb4fc",
+      "benchmarks/robotwin/prompt_template.py": "b39bced8b9841f6f608b5fc8aeb6d5bedff8e451956939ad54e292b91b499e7f",
+      "benchmarks/robotwin/step_limits.yml": "b5abd4880a303554fb724ea5a83a949ae91e6840b8a1994b9c6b9d0ee1bf43dc",
+      "benchmarks/utils/__init__.py": "61c0389d3fafcadcdcf0f83c6cdd0da6ffde4a82751c93499d7b3200d917554a",
+      "benchmarks/utils/action_conversion.py": "a7ff51ed7194798a59f5f463bd9a50d69415b17981ad203e4e1c6563cd9a1940",
+      "benchmarks/utils/client.py": "20295a27c95656d028a766acc94629dab10f0f011a48b56851726caaf332cb50",
+      "benchmarks/utils/transport.py": "f7793c446bfa83a52f8f6672bbd9c56ee304294d10859d8ecb745bc53ff3ffb6",
+      "configs/deploy.yaml": "a26d2087f02950f3d21f7af629cbf5a421d759359bab9b70962c8650e1235246",
+      "openwam/deploy/server.py": "334a2fed598c3e11b6f5782c8f070f81ba37835a00751f4a1d211bc0f6a89017",
+      "scripts/deploy.py": "eaa1751f03cf4b6120c64d09455f1fa972b000f1b64477eecbbb3b8a55b3339b",
+      "scripts/deploy.sh": "5809aad484c10aba774ace53c451742d2e0a106dc55b04fd5f41c75bac0ebdc2"
+    },
+    "license": "Apache-2.0 (OpenWAM/LICENSE)",
+    "path_in_repository": "policy/OpenWAM/OpenWAM",
+    "repository": "https://github.com/XPolicyLab/XPolicyLab.git"
+  },
+  "RoboTwin": {
+    "commit": "0aeea2d669c0f8516f4d5785f0aa33ba812c14b4",
+    "files": {
+      "LICENSE": "c695d421718e54e6f3a60858f0c601125c3ecc60c199332c15947360561e2a9f",
+      "envs/_base_task.py": "448f7152b65cb9102217cf5463aa821d72810ca56f63d5a797ec7bd43e23e101",
+      "envs/place_dual_shoes.py": "f35c4a133e1de567b274cbd15f158f585eb05e32aeb05be88839d249d0d7ab9e",
+      "envs/robot/robot.py": "3dcd80acc8cab489a4c5edb507cc460dab1724be0226b8d5c4c1b218dee605cb",
+      "envs/stack_bowls_two.py": "3e3217c277d84a0838739d55a0061a9acb3315240b5a99c6607d9637ea719637",
+      "envs/utils/create_actor.py": "6bababee8e70da2460b2bbf47d3b5fbb20ccf73368782a7be596a63c962dce6d",
+      "script/eval_policy.py": "8b16c766a9c401163418b425e413ebe7f4127d6b132b9c7c4d6b6f8752d57681",
+      "task_config/_camera_config.yml": "dc80a40552e0fad25d58cf0141302ceba66d22409b5091bed235ad2f10cbce7f",
+      "task_config/_embodiment_config.yml": "b0a198ff27bf6bf6b73162d2d1adafc7e73fcdf53f39943e67e40fee15bd83fa",
+      "task_config/_eval_step_limit.yml": "41c62bd26184977bae45aee555edd0cc21de5cddf560c2595921fc23a1e3b551",
+      "task_config/demo_clean.yml": "8ee5d0d07daecf7599b8d89b44776b700c7c60da24cd6317e176e6798d8cb11e",
+      "task_config/demo_randomized.yml": "a5a371f17188f602ff611154efce5299836a01a5e16d4b0f9b4bdbf6c714eb89"
+    },
+    "license": "MIT (RoboTwin/LICENSE)",
+    "path_in_repository": "",
+    "repository": "https://github.com/RoboTwin-Platform/RoboTwin.git"
+  },
+  "RoboTwin/assets/embodiments/aloha-agilex": {
+    "commit": "not pinned: RoboTwin 0aeea2d assets/_download.py downloads the dataset's current files",
+    "files": {
+      "config.yml": "a4f043d2d4b44cca5ec47fb498a3194da3f87ff9530dcbfdcee1539a44423d57",
+      "urdf/arx5_description_isaac.urdf": "097c59fb19a7b482249c6097df8319586ea7cfd268c015516f103b289a7e761a"
+    },
+    "license": "distributed with RoboTwin (MIT); copied unmodified from the campaign pod's 21_robotwin_assets",
+    "path_in_repository": "embodiments/aloha-agilex",
+    "repository": "https://huggingface.co/datasets/TianxingChen/RoboTwin2.0 (embodiments.zip)"
+  }
+}

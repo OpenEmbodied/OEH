@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oeh-policy"
+version = "0.1.2"
+description = "OEH internal supervised manipulation policy and native execution gateway"
+requires-python = ">=3.10"
+dependencies = ["oeh-sdk", "oeh-plugins", "numpy>=1.22", "Pillow>=10"]  # numpy 1.22.4 is pinned by the LIBERO sim envs
+
+[project.optional-dependencies]
+stmem = ["scipy>=1.10", "tiktoken>=0.12"]
+test = ["pytest>=8", "pytest-asyncio>=0.23", "jsonschema>=4.23", "msgpack>=1.0.8", "msgpack-numpy>=0.4.8", "pydantic>=2.5"]
+eval = ["oeh-eval"]
+robotwin = ["opencv-python>=4.8", "PyYAML>=6", "websockets>=12"]
+# review.teacher.api: anthropic_messages (the official SDK; claude_code needs the `claude` CLI instead)
+anthropic = ["anthropic>=1.11"]
+
+[project.scripts]
+oeh-policy = "oeh_policy.cli:main"
+
+[tool.setuptools.package-data]
+oeh_policy = ["*.txt", "*.md", "rescue_skill_templates.json", "teacher/*.md", "teacher/*.txt", "teacher/*.json",
+              "teacher/*/*.md", "teacher/*/*.txt", "teacher/*/*.json",
+              "teacher/*/*/*.md", "teacher/*/*/*.txt", "teacher/*/*/*.json"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "slow: a full real-kernel campaign or a multi-second wall-clock wait; the default runs of scripts/test-eval.sh and scripts/test-python.sh deselect it (-m 'not slow'), OEH_TEST_FULL=1 runs it",
+]

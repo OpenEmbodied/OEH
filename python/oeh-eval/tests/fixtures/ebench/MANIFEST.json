@@ -1,0 +1,25 @@
+{
+  "OpenWAM": {
+    "commit": "fa431ecd893ee706883e64fe5fe1464ec8cd928d",
+    "files": {
+      "LICENSE": "a41e2fae9915ae56028f8dbd0bf27995f1907613cbcd2d81a61b010ad34e9fe9",
+      "benchmarks/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "benchmarks/ebench/README.md": "94b78deb33ef90de60b5b342940413f140aafd0f68a41972129991c348638ab7",
+      "benchmarks/ebench/openwam2ebench_interface.py": "86381a0e8c947f9aa8ef80b7d12c93a9158a6fb2a8d8ef795dfa60c30ba7ce15",
+      "benchmarks/ebench/policy_config.yml": "dbb31f7169b13a17ad453febaf4d5fe4663e1dacaf84d98a5175c6cdbcc00d84",
+      "benchmarks/ebench/prompt_template.py": "374c1cc60dd354ccb6aba74849bc22f868c81d3d4fab4ec115a003bc67f8f6d2",
+      "benchmarks/ebench/single_eval.sh": "761eacb006f13885de7f50888f63dfb5ea36ef9cb573a9cff0d9383c58c9808e",
+      "benchmarks/utils/__init__.py": "61c0389d3fafcadcdcf0f83c6cdd0da6ffde4a82751c93499d7b3200d917554a",
+      "benchmarks/utils/action_conversion.py": "a7ff51ed7194798a59f5f463bd9a50d69415b17981ad203e4e1c6563cd9a1940",
+      "benchmarks/utils/client.py": "20295a27c95656d028a766acc94629dab10f0f011a48b56851726caaf332cb50",
+      "benchmarks/utils/transport.py": "f7793c446bfa83a52f8f6672bbd9c56ee304294d10859d8ecb745bc53ff3ffb6",
+      "configs/deploy.yaml": "a26d2087f02950f3d21f7af629cbf5a421d759359bab9b70962c8650e1235246",
+      "openwam/deploy/server.py": "334a2fed598c3e11b6f5782c8f070f81ba37835a00751f4a1d211bc0f6a89017",
+      "scripts/deploy.py": "eaa1751f03cf4b6120c64d09455f1fa972b000f1b64477eecbbb3b8a55b3339b",
+      "scripts/deploy.sh": "5809aad484c10aba774ace53c451742d2e0a106dc55b04fd5f41c75bac0ebdc2"
+    },
+    "license": "Apache-2.0 (OpenWAM/LICENSE)",
+    "path_in_repository": "policy/OpenWAM/OpenWAM",
+    "repository": "https://github.com/XPolicyLab/XPolicyLab.git"
+  }
+}

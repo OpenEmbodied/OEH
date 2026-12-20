@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing guide (branches, PRs, releases)
+    url: https://github.com/OpenEmbodied/OEH/blob/main/CONTRIBUTING.md
+    about: How to name a branch, which base to target, and how releases and gray testing work.

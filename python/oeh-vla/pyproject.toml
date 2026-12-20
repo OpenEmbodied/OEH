@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oeh-vla"
+version = "0.1.2"
+description = "Versioned VLA execution contracts and lossless embodied episode archives"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+openwam = ["h5py>=3.10", "opencv-python-headless>=4.8"]
+trial = ["msgpack>=1", "websockets>=15", "opencv-python-headless>=4.8"]
+
+[tool.setuptools.packages.find]
+include = ["oeh_vla*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "slow: a full real-kernel campaign or a multi-second wall-clock wait; the default runs of scripts/test-eval.sh and scripts/test-python.sh deselect it (-m 'not slow'), OEH_TEST_FULL=1 runs it",
+]

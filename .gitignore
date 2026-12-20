@@ -1,0 +1,115 @@
+/target
+/logs
+__pycache__/
+*.pyc
+.venv/
+python/**/.venv
+python/**/__pycache__
+python/**/*.egg-info
+.pytest_cache
+# 内核与插件的运行时目录，任何层级：`./run/oeh.sock`、`./run/estop`、
+# `./run/oeh-home`（RSI 知识存储的默认 OEH_HOME，里面是这台机器人自己写的 skill /
+# memory / 账本 / 备份）。它们是一次 run 的产物，不是配置。
+run/
+# `--backend mujoco` 的上游资产（scripts/fetch-sim-assets.sh 取来的 36 MB mesh + ONNX 策略）。
+# 只有 README 进 git；来源、许可与提交号见 third_party/README.md。
+/third_party/*
+!/third_party/README.md
+
+# Experiment outputs are external; keep definitions and compact reports only.
+/.oeh-results-root
+/benchmark-results/
+/artifacts/
+/results/
+/experiments/weekly/**/data/
+/experiments/weekly/**/figures/
+/experiments/review-stmem/**/*.json
+!/experiments/review-stmem/upstream-20261016.json
+/experiments/review-stmem/**/*.jsonl
+/experiments/review-stmem/**/*.png
+/experiments/review-stmem/**/*.zip
+/experiments/review-stmem/**/*.log
+.DS_Store
+
+# Generated evidence formerly stored with design docs / ops.
+/docs/**/*.json
+/docs/**/*.jsonl
+/docs/**/*.png
+/docs/**/*.csv
+/docs/**/*.tsv
+/docs/**/*.pdf
+/docs/**/*.log
+/python/oeh-eval/ops/campaigns/**/*.json
+/python/oeh-eval/ops/campaigns/**/*.jsonl
+/python/oeh-eval/ops/runpod-preflight-20260923/*.json
+/python/oeh-eval/ops/runpod-preflight-20260923/*.tar.gz
+
+# Driver-595 Vulkan layer cache (ops/vulkan-compat; vulkan_driver_compat.py --prepare)
+python/oeh-eval/ops/vulkan-compat/robodawn/.cache/
+
+# Local wheel staging; runtime source and experiment evidence are tracked separately.
+/python/oeh-eval/build/
+/python/oeh-policy/build/
+
+# Local experiment console snapshots, prepared queues and service logs.
+/experiments/console/local/
+
+# --- Experiment outputs stay out of git (user 2026-11-09; feat/develop-ladder-sync) ---
+# Track code, configs, case files, panels, skill libraries, failure-library docs, READMEs and small hand-written
+# summaries. Raw logs, event dumps, observation frames, copied code trees, generated figures and large result
+# dumps stay on the node or in archives; a doc cites them by path + sha256 (REMOVED-OUTPUTS.tsv next to it).
+# precision-perception runs: copied operator trees and run outputs (READMEs/notes in .md stay tracked)
+/experiments/research/precision-perception/runs/**/*.*
+!/experiments/research/precision-perception/runs/**/*.md
+!/experiments/research/precision-perception/runs/**/REMOVED-OUTPUTS.tsv
+# still read by python/oeh-policy/tests (test_active_view_encoding.py, test_perception_archive_audit.py)
+!/experiments/research/precision-perception/runs/20261029-existing-view-native/public-test-fixture.json
+!/experiments/research/precision-perception/runs/20261029-existing-view-native/target-hypothesis.json
+!/experiments/research/precision-perception/runs/20261029-existing-view-native/controls.json
+!/experiments/research/precision-perception/runs/20261027-perception-followup/operator/audit_perception.py
+# generated report renderings
+/experiments/research/precision-perception/reports/**/*.pdf
+/experiments/research/precision-perception/reports/**/*.png
+/experiments/research/precision-perception/reports/**/*.html
+/experiments/research/precision-perception/reports/**/*.svg
+# weekly folders: generated data (scripts, configs/**, .md and .yaml stay tracked)
+/experiments/weekly/**/*.json
+/experiments/weekly/**/*.jsonl
+/experiments/weekly/**/*.csv
+/experiments/weekly/**/*.tsv
+/experiments/weekly/**/*.log
+/experiments/weekly/**/*.svg
+/experiments/weekly/**/*.png
+/experiments/weekly/**/*.jpg
+/experiments/weekly/**/*.pdf
+/experiments/weekly/**/*.html
+/experiments/weekly/**/*.xml
+/experiments/weekly/**/*.txt
+/experiments/weekly/**/*.diff
+/experiments/weekly/**/*.patch
+/experiments/weekly/**/*.npy
+/experiments/weekly/**/*.npz
+!/experiments/weekly/**/configs/**
+!/experiments/weekly/**/REMOVED-OUTPUTS.tsv
+!/experiments/weekly/2026-W43/093-precision-general12-preparation/testset.json
+!/experiments/weekly/2026-W43/098-precision-pending-three/verification/status/combined-final-20261024T202724Z.csv
+# anywhere under experiments/: logs, event dumps, frames, figures, archives
+/experiments/**/*.log
+/experiments/**/*.jsonl
+/experiments/**/*.png
+/experiments/**/*.jpg
+/experiments/**/*.jpeg
+/experiments/**/*.svg
+/experiments/**/*.pdf
+/experiments/**/*.npy
+/experiments/**/*.npz
+/experiments/**/*.gz
+/experiments/**/*.zst
+/experiments/**/*.tar
+/experiments/**/*.mp4
+# small failure libraries and ledgers kept as data (< 200 KB)
+!/experiments/review-ladder/L3N/fsl/fsl-v1.jsonl
+!/experiments/review-ladder/L3/pack_failures.jsonl
+!/experiments/review-ladder/L0/superseded-ledger.jsonl
+# rsi-round CPU-gate evidence (bound to commits by level1_report; kept locally / on the node, not tracked)
+experiments/rsi/level1/

@@ -1,0 +1,3 @@
+# dev-native：两个脚本模型驱动的 brain-native（快/慢）+ 预测器三件套，见 bundles/dev-native.yaml。
+bundles: [dev-native]
+patch: []

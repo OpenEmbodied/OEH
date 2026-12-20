@@ -1,0 +1,93 @@
+{
+  "scope": "Actual initial_prompt after intentional public-terminal-obligation guidance; same configured default execution limits",
+  "parent_fixture": "configured-execution-default-sha256.json",
+  "parent_fixture_sha256": "4b6ca5021bb70f73a9d0b104fc325f27e1fe64b69dd2331c7ab455e9897fcd85",
+  "canonical_contract_sha256": "660de4429b2b837190b6f200ae9394423a841b467e58c9f0c99b80f86d190214",
+  "packaged_skill_sha256": "8c5a45cd5cd0011a700cc694df9d25be42d4a5f4247a85c91c7d13ee158e0803",
+  "cases": [
+    {
+      "mode": "review",
+      "bounded": false,
+      "budget": false,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review",
+      "bounded": false,
+      "budget": true,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review",
+      "bounded": true,
+      "budget": false,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review",
+      "bounded": true,
+      "budget": true,
+      "sha256": "4aefeddc34aad25245c8010f3bb61c33dd7eac4365b8480da23af3a55e14c9ca",
+      "utf8_bytes": 9467
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": false,
+      "budget": false,
+      "sha256": "16e90df0d8055bf1303616d4dfeeb6d6ce1162279547c97e6608a2d3cf936e7b",
+      "utf8_bytes": 27733
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": false,
+      "budget": true,
+      "sha256": "16e90df0d8055bf1303616d4dfeeb6d6ce1162279547c97e6608a2d3cf936e7b",
+      "utf8_bytes": 27733
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": true,
+      "budget": false,
+      "sha256": "60e538e9d23af2c04c7e99652e79784ccf58b794125560a496689563facae664",
+      "utf8_bytes": 20047
+    },
+    {
+      "mode": "review-stmem",
+      "bounded": true,
+      "budget": true,
+      "sha256": "16e90df0d8055bf1303616d4dfeeb6d6ce1162279547c97e6608a2d3cf936e7b",
+      "utf8_bytes": 27733
+    },
+    {
+      "mode": "planner",
+      "bounded": false,
+      "budget": false,
+      "sha256": "89b6e8f2b48b28e4bcbf857adcfcf236250c14b20e00fe7f5cb69824ebff7578",
+      "utf8_bytes": 28951
+    },
+    {
+      "mode": "planner",
+      "bounded": false,
+      "budget": true,
+      "sha256": "89b6e8f2b48b28e4bcbf857adcfcf236250c14b20e00fe7f5cb69824ebff7578",
+      "utf8_bytes": 28951
+    },
+    {
+      "mode": "planner",
+      "bounded": true,
+      "budget": false,
+      "sha256": "89b6e8f2b48b28e4bcbf857adcfcf236250c14b20e00fe7f5cb69824ebff7578",
+      "utf8_bytes": 28951
+    },
+    {
+      "mode": "planner",
+      "bounded": true,
+      "budget": true,
+      "sha256": "89b6e8f2b48b28e4bcbf857adcfcf236250c14b20e00fe7f5cb69824ebff7578",
+      "utf8_bytes": 28951
+    }
+  ]
+}

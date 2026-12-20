@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oeh-sdk"
+version = "0.1.2"
+description = "Python SDK for the OpenEmbodied-Harness boundary protocol (JSON-RPC 2.0 over UDS)"
+requires-python = ">=3.10"
+# No runtime dependencies: the boundary protocol is one line of JSON per message and
+# asyncio is in the standard library. A plugin that wants to push *frames* needs the
+# `frames` extra (shared memory), never the RPC client itself.
+dependencies = []
+
+[project.optional-dependencies]
+frames = ["iceoryx2==0.10.0"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[tool.setuptools.packages.find]
+include = ["oeh_sdk*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "kernel_patch(rows): extra `--patch` rows layered onto profiles/dev-mock-rpc.yaml",
+]

@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:oeh:schema:oeh.plugin_manifest.v1",
+  "title": "OEH plugin manifest v1",
+  "description": "One plugin's declaration, shared by the Rust kernel host (oeh_proto::Manifest, plugin/register) and the Python host (oeh_plugins.Manifest). Schema alignment only: neither host validates against this file yet, and nothing here registers a plugin across processes. Rules and field mapping: docs/plugin-protocol.md section 3 and appendix A.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "description": "Present on manifests a host emits (effective-configuration snapshot, generated graph); optional on authored manifests.",
+      "const": "oeh.plugin_manifest.v1"
+    },
+    "id": {
+      "description": "The plugin id; a composition row addresses the plugin by it. Python: Manifest.id.",
+      "$ref": "#/$defs/plugin_id"
+    },
+    "name": {
+      "description": "The Rust and plugin/register wire spelling of id (oeh_proto::Manifest.name, equal to the compile-time factory id). A manifest carries id or name, never both; a Python manifest carries id.",
+      "$ref": "#/$defs/plugin_id"
+    },
+    "kind": {
+      "description": "Which contract family the plugin honours. An evaluation profile admits no `truth`; a `guard` may only keep or tighten a decision. Absent: Python hosts read `method`; Rust manifests are not classified yet.",
+      "enum": ["method", "backend", "perception", "truth", "bench", "guard", "adapter", "kernel"]
+    },
+    "layer": {
+      "description": "The rebuild layer whose Service Definition the plugin provides or consumes (docs/plugin-protocol.md section 13). Absent on plugins outside L1-L7, which includes the Rust kernel's own plugins.",
+      "enum": ["L1", "L2", "L3", "L4", "L5", "L6", "L7"]
+    },
+    "side": {
+      "description": "The host whose composition holds the row: `rust` for the kernel FiberTree (a cross-process plugin registered by plugin/register is `rust` whatever its implementation language), `python` for an oeh_plugins Host.",
+      "enum": ["python", "rust"]
+    },
+    "inject": {
+      "description": "Service keys this plugin needs. Python: refused before boot when no active plugin provides one. Rust: the Fiber stays Pending.",
+      "$ref": "#/$defs/service_keys"
+    },
+    "provide": {
+      "description": "Service keys this plugin provides. Rust fails the Fiber when apply does not provide each one.",
+      "$ref": "#/$defs/service_keys"
+    },
+    "config_schema": {
+      "description": "JSON Schema of the row's `config` value. Rust: Manifest.config_schema (no plugin sets it yet). Python: Manifest.config_schema (host addition A2), an object in the host's built-in subset (type, properties, required, additionalProperties, enum, const, minimum, maximum, items, minItems, maxItems, pattern; title, description and $comment as annotations); the Python host refuses any other keyword, a `default`, and a schema that is not an object (this file still admits a boolean schema, for the Rust side) when the manifest is built, and checks each row's config against it before the rows lower (docs/plugin-protocol.md R5.8, section 12 A2).",
+      "type": ["object", "boolean"]
+    },
+    "capabilities": {
+      "description": "Capabilities a service-class Provider declares (docs/plugin-protocol.md R1.8): exactly its Service Definition's locked key set (policy.backend: CAPABILITY_KEYS), with fixed values. A function-form Provider returns them from capabilities(cfg) instead. Absent: the Provider declares none, and Consumers behave as before the seam. A value that depends on the configuration needs the class-level capabilities(cfg) or the function form.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "type": ["boolean", "integer", "number", "string"] }
+    },
+    "events": {
+      "description": "Events this plugin listens to: event name -> handler name in its module. The event's dispatch mode belongs to the host's event table, not to the listener. Python: Manifest.on. Rust: none (kernel plugins subscribe to the world log in code).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/event_name" },
+      "additionalProperties": { "$ref": "#/$defs/identifier" }
+    },
+    "module": {
+      "description": "Python binding: the module that implements the plugin, under `package`.",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
+    },
+    "package": {
+      "description": "Python binding: null for the host's own package; empty string when `module` is absolute (a plugin from another distribution).",
+      "type": ["string", "null"]
+    },
+    "enabled": {
+      "description": "Python binding: name of the module function enabled(cfg) -> bool that says whether the row is active.",
+      "$ref": "#/$defs/identifier"
+    },
+    "validate": {
+      "description": "Python binding: name of the module's validator(cfg), run for active and inactive rows alike; null for none.",
+      "oneOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }]
+    },
+    "phase": {
+      "description": "Python binding: which pass of the consumer's validate_config runs the validator (for example `review`, `backend`, `review-2`).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "queries": {
+      "description": "Python binding: primitive query kind -> [function name, reply key].",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "prefixItems": [{ "$ref": "#/$defs/identifier" }, { "type": "string", "minLength": 1 }],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "modes": {
+      "description": "Python binding: motion modes this plugin owns; its module answers the host's MOTION_API.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "client": {
+      "description": "Python binding: name of a wrapper of the native side's model client; null for none.",
+      "oneOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }]
+    },
+    "apply": {
+      "description": "Python binding, lifecycle (docs/plugin-protocol.md section 4): name of the module function apply(ctx, cfg) the host calls when it activates the row; it registers through ctx (provide, on_dispose, spawn_process) and must provide every key in `provide`. Null or absent: the host applies the row by itself, its module being the service of every key it provides. Rust plugins apply in code (Plugin::apply).",
+      "oneOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }]
+    },
+    "dispose": {
+      "description": "Python binding, lifecycle: name of the module function dispose(ctx) the host calls first when it disposes the row; the host then removes every registration of the row whether or not the hook raised, and reports the error. Null or absent: the host disposes the row by itself. Rust plugins register disposers in code (Ctx::on_dispose).",
+      "oneOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }]
+    },
+    "streams": {
+      "description": "Rust binding: data streams the plugin publishes into the frame store (oeh_proto::StreamSpec).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/stream_spec" }
+    }
+  },
+  "additionalProperties": false,
+  "oneOf": [{ "required": ["id"] }, { "required": ["name"] }],
+  "allOf": [
+    {
+      "if": { "required": ["side"], "properties": { "side": { "const": "python" } } },
+      "then": {
+        "required": ["id", "module"],
+        "properties": { "name": false, "streams": false }
+      }
+    },
+    {
+      "if": { "required": ["side"], "properties": { "side": { "const": "rust" } } },
+      "then": {
+        "properties": {
+          "module": false, "package": false, "enabled": false, "validate": false, "phase": false,
+          "queries": false, "modes": false, "client": false, "events": false, "apply": false, "dispose": false
+        }
+      }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "enum": ["backend", "perception", "truth", "bench"] } } },
+      "then": {
+        "description": "Python ids of these kinds start with the kind: backend.openwam, perception.locate, truth.sim_probe, bench.robodojo.",
+        "properties": { "id": { "pattern": "^(backend|perception|truth|bench)\\." } }
+      }
+    }
+  ],
+  "$defs": {
+    "plugin_id": {
+      "description": "Lower-case segments joined by dots; a segment may hold digits, '_' and '-'. Covers the Python ids (backend.openwam) and the Rust ids (rule-estop).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$",
+      "maxLength": 128
+    },
+    "service_key": {
+      "description": "Same alphabet as plugin_id. New keys are <domain>.<noun> (policy.backend, scene.poses); existing Rust keys (world-log, frame-store) keep their spelling.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$",
+      "maxLength": 128
+    },
+    "service_keys": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/service_key" },
+      "uniqueItems": true
+    },
+    "event_name": {
+      "description": "<area>/<name>, lower case, as in the host event tables (tool/schema, bench/judge).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*/[a-z][a-z0-9_]*$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "stream_spec": {
+      "type": "object",
+      "properties": {
+        "stream_id": { "type": "string", "minLength": 1 },
+        "schema": { "type": "string", "minLength": 1 },
+        "nominal_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "tier": { "enum": ["small", "large"] }
+      },
+      "required": ["stream_id", "schema", "nominal_hz", "tier"],
+      "additionalProperties": false
+    }
+  },
+  "examples": [
+    {
+      "schema": "oeh.plugin_manifest.v1",
+      "id": "backend.openwam",
+      "kind": "backend",
+      "layer": "L2",
+      "side": "python",
+      "module": "backends.openwam",
+      "provide": ["policy.backend"],
+      "enabled": "enabled",
+      "validate": "validate_config",
+      "phase": "backend"
+    },
+    {
+      "schema": "oeh.plugin_manifest.v1",
+      "id": "backend.example",
+      "kind": "backend",
+      "layer": "L2",
+      "side": "python",
+      "module": "backends.classes",
+      "provide": ["policy.backend"],
+      "enabled": "enabled",
+      "validate": "validate_config",
+      "phase": "backend",
+      "capabilities": { "chunk_steps": 8, "gripper_command_continuous": false, "keyframe_memory_client_side": false, "per_step_head_frame": false }
+    },
+    {
+      "schema": "oeh.plugin_manifest.v1",
+      "id": "truth.sim_probe",
+      "kind": "truth",
+      "layer": "L3",
+      "side": "python",
+      "module": "sim_truth",
+      "provide": ["scene.poses"],
+      "enabled": "enabled",
+      "validate": null
+    },
+    {
+      "schema": "oeh.plugin_manifest.v1",
+      "name": "rule-estop",
+      "kind": "guard",
+      "side": "rust",
+      "inject": ["admission"]
+    },
+    {
+      "name": "oeh-adapter-unitree",
+      "kind": "adapter",
+      "side": "rust",
+      "inject": ["clock"],
+      "provide": ["adapter.unitree"],
+      "streams": [
+        { "stream_id": "lowstate", "schema": "oeh.LowState", "nominal_hz": 500.0, "tier": "small" },
+        { "stream_id": "head_rgb", "schema": "oeh.Image", "nominal_hz": 20.0, "tier": "large" }
+      ]
+    }
+  ]
+}

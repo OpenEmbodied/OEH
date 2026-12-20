@@ -1,0 +1,3 @@
+# 进程外的脑/插件/审批端（Python SDK）对着一个真内核跑。见 bundles/dev-mock-rpc.yaml。
+bundles: [dev-mock-rpc]
+patch: []

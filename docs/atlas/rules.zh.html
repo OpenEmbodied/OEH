@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>规则目录</title>
+<meta name="claude:search" content="OpenEmbodied Harness（OEH）自带的十六条准入规则的参考。涵盖 Rule trait、规则链顺序、必需规则、规则如何注册为插件以及如何编写规则；随后逐条说明每条规则读取什么、何时返回 Allow、Ask 或 Deny、配置键及默认值，以及哪些规则会改写参数。末尾是一张表，列出各配置包启用了哪些规则。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="rules.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="control">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>治理</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="rules.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">治理</span>
+  <h1>规则目录</h1>
+  <p class="lede">规则是对一条提案的一次小检查。准入规则链按顺序运行每条启用的规则，并保留最严的答复。OEH 自带十六条规则，每条一个文件、一个插件。配置档（profile）决定启用哪些规则以及如何配置。本页列出每条规则读取什么、何时拒绝，以及有哪些设置。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-admission/src/rules/</code><code>crates/oeh-admission/src/verdict.rs</code><code>crates/oeh-admission/src/admission.rs</code><code>crates/oeh-admission/tests/</code><code>bundles/</code><code>profiles/</code></div>
+
+  <h2>Rule trait 与规则链</h2>
+  <p>每条规则都实现 trait <code>Rule</code>，它定义在 <code>crates/oeh-admission/src/verdict.rs</code> 中。必须实现的方法是 <code>evaluate(&amp;self, params: &amp;mut Value, ctx: &amp;RuleCtx, incoming: Verdict) -&gt; Verdict</code>，另有 <code>name()</code>。第二个方法 <code>evaluate_detailed</code> 默认调用 <code>evaluate</code>。规则可以重写它，在返回判定的同时附带一条审计说明。说明写入追踪记录，不会写入 <code>params</code>。</p>
+  <p><code>RuleCtx</code> 是每次评估只取一次的只读快照，包含：内核时间、状态机（FSM）状态、提炼状态表、提案对应的能力规格，以及急停是否已触发。辅助函数 <code>value</code>、<code>f64</code>、<code>bool</code> 和 <code>age_ns</code> 用来读取一个状态键。判定是 <code>Allow</code>、<code>Ask { reason }</code> 或 <code>Deny { reason }</code>，由 <code>Verdict::rank</code> 依次排为 0、1、2。</p>
+  <figure>
+    <svg viewBox="0 0 880 215" role="img" aria-label="判定和参数从初始判定出发，依次经过规则 1、规则 2，直到规则 n，最后成为最终判定。下方的面板说明规则链在每条规则前后做的事：复制参数，在 panic 防护中运行规则，把 panic 变为 Deny，把更宽松的判定变为 Deny 并记录篡改，并撤销在传入判定已是 Deny 时所做的参数改动。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="20" y="30" width="140" height="48" rx="8"/>
+        <rect x="200" y="30" width="100" height="48" rx="8"/>
+        <rect x="340" y="30" width="100" height="48" rx="8"/>
+        <rect x="480" y="30" width="60" height="48" rx="8"/>
+        <rect x="580" y="30" width="100" height="48" rx="8"/>
+        <rect x="720" y="30" width="140" height="48" rx="8"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="90" y="50">初始判定</text><text x="90" y="67" font-size="11">Allow 或 Ask</text>
+        <text x="250" y="58">规则 1</text><text x="390" y="58">规则 2</text><text x="510" y="58">...</text><text x="630" y="58">规则 n</text>
+        <text x="790" y="50">最终判定</text><text x="790" y="67" font-size="11">和最终参数</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M160 54H198"/><path d="M300 54H338"/><path d="M440 54H478"/><path d="M540 54H578"/><path d="M680 54H718"/>
+        <path d="M390 80V118" stroke-dasharray="3 4"/>
+      </g>
+      <rect x="170" y="120" width="440" height="82" rx="8" stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-control) 8%, var(--surface));stroke:var(--l-control)"/>
+      <g font-size="12" fill="currentColor">
+        <text x="186" y="142" font-weight="600">每条规则的前后</text>
+        <text x="186" y="160">先复制参数，再在 panic 防护中运行规则。</text>
+        <text x="186" y="177">panic，或比传入判定更宽松的判定，都变为 Deny。</text>
+        <text x="186" y="194">传入判定已是 Deny 时所做的参数改动会被撤销。</text>
+      </g>
+    </svg>
+    <figcaption>一条规则在规则链中的位置。同一个判定和同一份参数在规则之间传递。面板中的三项检查由规则链执行，而不是由规则自己执行。</figcaption>
+  </figure>
+  <ol class="steps">
+    <li><div><strong>顺序。</strong>规则按用 <code>Admission::register_rule</code> 注册的先后顺序评估。尚未激活的插件（例如缺少预测器的插件）根本不在规则链上。</div></li>
+    <li><div><strong>只能收紧。</strong>规则要么返回 <code>incoming</code>，要么返回更严的判定。规则通过 <code>rules/mod.rs</code> 中的两个辅助函数做到这一点：<code>tighten</code> 保留两个判定中较严的一个，<code>deny</code> 是收紧为 Deny 的简写。两个判定同样严时，保留上游的原因，所以第一个提出异议的规则拥有这条解释。</div></li>
+    <li><div><strong>这里的“Allow”是什么意思。</strong>规则无法授予放行。没有异议时，它返回 <code>incoming</code>。只有起始判定是 Allow 且没有规则提出异议，规则链才会以 Allow 结束。</div></li>
+    <li><div><strong>篡改与 panic。</strong>更宽松的判定会被替换为 <code>Deny</code>，追踪条目标记为 <code>tamper</code>，并记录 <code>safety/tamper_attempt</code>。发生 panic 的规则会被替换为 <code>Deny</code>，它对参数的改动被丢弃。</div></li>
+    <li><div><strong>追踪。</strong>每条规则都会留下一份 <code>RuleTrace</code>，包含传入与传出判定；如果改动了参数，还有一条 <code>clamped</code> 前后对比记录；以及可选的 <code>detail</code>。追踪记录写入 <code>act/admitted</code> 或 <code>act/refused</code>。</div></li>
+  </ol>
+  <p>十六个文件有两个共同习惯。每条规则都有私有的 <code>Config</code>，带 <code>deny_unknown_fields</code>，所以拼错的键会在启动时报错。另外，读不出来的输入（键缺失、类型错误、<code>null</code>、<code>NaN</code>）一律按最坏情况处理：规则拒绝，而不是猜测。唯一有意的例外是 <code>rule-scene</code>，其中距离为 <code>null</code> 表示视野内没有东西。</p>
+
+  <h2>必需规则</h2>
+  <p><code>admission</code> 行接受 <code>required_rules</code>，这是规则 id 的列表（默认为空）。<code>evaluate_chain</code> 用它来选择起始判定。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>情形</th><th>起始判定</th></tr></thead>
+    <tbody>
+      <tr><td>没有注册任何规则</td><td><span class="v v-ask">Ask</span> <code>no rules registered</code></td></tr>
+      <tr><td><code>required_rules</code> 中列出的某条规则不在规则链上</td><td><span class="v v-ask">Ask</span> <code>missing required rules: ...</code>，并列出缺失的 id</td></tr>
+      <tr><td>所有必需规则都在</td><td><span class="v v-allow">Allow</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>已注册的规则仍然全部运行。起始的 Ask 只是第一个 <code>incoming</code>，所以后面的规则仍可以把它收紧为 Deny，而任何规则都无法放宽它。Ask 会交给审批方。没有审批方，或审批方在超时时间（默认 20 秒）内没有回答，它就变成拒绝。</p>
+  <div class="callout inv"><p><strong>为什么要列出每条启用的规则。</strong>如果某条规则是配置包里的一行，却不在 <code>required_rules</code> 中，那么当它的某个依赖消失时，它会无声无息地从规则链上掉下来。<code>rule-dryrun</code> 就是典型：没有预测器时它保持 Pending，只有它在 <code>required_rules</code> 中的条目才会把这种情况变成“每条提案都需要审批”。在所有随附的配置包中，这个列表都与规则行完全一致。</p></div>
+
+  <h2>注册并编写一条规则</h2>
+  <p>规则是一个插件，它唯一的任务是把一个 <code>Rule</code> 放到准入规则链上。共有三个部分，这里以 <code>rule-whitelist</code> 为例，它是随附规则中最小的一条（<code>crates/oeh-admission/src/rules/whitelist.rs</code>）。</p>
+  <pre><code>pub const NAME: &amp;str = "rule-whitelist";
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    #[serde(default)]
+    allowed: Vec&lt;String&gt;,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WhitelistRule { pub allowed: Vec&lt;String&gt; }
+
+impl From&lt;Config&gt; for WhitelistRule {
+    fn from(c: Config) -&gt; Self { Self { allowed: c.allowed } }
+}
+
+impl Rule for WhitelistRule {
+    fn name(&amp;self) -&gt; &amp;str { NAME }
+    fn evaluate(&amp;self, _params: &amp;mut Value, ctx: &amp;RuleCtx, incoming: Verdict) -&gt; Verdict {
+        let cap = ctx.spec.name.as_str();
+        if self.allowed.iter().any(|a| a == cap) {
+            incoming
+        } else {
+            deny(incoming, format!("capability `{cap}` is not whitelisted"))
+        }
+    }
+}
+
+pub struct WhitelistRulePlugin;
+
+impl Plugin for WhitelistRulePlugin {
+    fn manifest(&amp;self) -&gt; Manifest {
+        Manifest::new(NAME).inject(&amp;["admission"])
+    }
+    fn apply(&amp;self, ctx: &amp;Ctx, config: &amp;Value) -&gt; Result&lt;(), PluginError&gt; {
+        let cfg: Config = if config.is_null() { Config::default() } else { ctx.parse_config(config)? };
+        let adm = ctx.get::&lt;Admission&gt;("admission")?;
+        ctx.on_dispose(adm.register_rule(Arc::new(WhitelistRule::from(cfg))));
+        Ok(())
+    }
+}
+
+inventory::submit! { PluginFactory { id: NAME, build: || Box::new(WhitelistRulePlugin) } }</code></pre>
+  <ol class="steps">
+    <li><div><strong>规则。</strong>一个结构体，字段就是它的设置，再加一个 <code>impl Rule</code>。没有异议时返回 <code>incoming</code>，否则返回 <code>deny(...)</code> 或 <code>tighten(...)</code>。如果规则要在审计日志里写下比原因更多的内容，就重写 <code>evaluate_detailed</code>。</div></li>
+    <li><div><strong>插件。</strong><code>manifest()</code> 注入 <code>admission</code>。<code>apply()</code> 解析配置，注册规则，并把返回的清理函数交给 <code>ctx.on_dispose</code>，这样插件被撤销时，规则也随之离开规则链。</div></li>
+    <li><div><strong>注册。</strong><code>inventory::submit!</code> 在编译期加入一个 <code>PluginFactory</code>。为该文件添加 <code>pub mod</code>，写在 <code>rules/mod.rs</code> 中。要使用这条规则，就在配置包或配置档中加一行 <code>- { id: rule-whitelist, config: { allowed: [...] } }</code>，并把这个 id 加入 <code>required_rules</code>。</div></li>
+  </ol>
+  <p>新规则要保持轻量，因为运动执行期间规则链每 <code>recheck_ms</code>（默认 200 ms）复查一次，而且只有 Deny 能打断运动。测试时，直接构造规则结构体，配上手工做的 <code>RuleCtx</code>，就像 <code>tests/rules.rs</code> 和 <code>tests/arx_rules.rs</code> 那样，并加上一个“从不放宽”的用例。</p>
+
+  <h2>所有配置包共用的规则</h2>
+  <p>有规则链的每个配置包（bundle）里都有五条规则。它们回答通用的问题：这台机器允许这项能力吗，机器人所处的状态能运动吗，这次运行是哪种模式，数值最大能到多少，急停是否已按下。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>规则</th><th>读取</th><th>判定</th><th>配置（默认值）</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-whitelist</code></td>
+        <td>能力名称</td>
+        <td>名称不在 <code>allowed</code> 中时 <span class="v v-deny">Deny</span>。否则原样传递 incoming。</td>
+        <td><code>allowed</code>（空列表，即全部拒绝）</td>
+      </tr>
+      <tr>
+        <td><code>rule-fsm</code></td>
+        <td><code>RuleCtx</code> 中的状态机状态，能力的类别和名称</td>
+        <td><span class="v v-deny">Deny</span> 运动能力，除非状态机处于 <code>STANDING</code>、<code>ENGAGED</code> 或 <code>ACTING</code>。<span class="v v-deny">Deny</span> <code>recover</code>，除非状态机处于 <code>EMERGENCY_STOP</code> 或 <code>FAULT</code>。</td>
+        <td>无</td>
+      </tr>
+      <tr>
+        <td><code>rule-run-mode</code></td>
+        <td>能力的类别</td>
+        <td>仅限运动。<code>observe</code>：<span class="v v-deny">Deny</span>。<code>confirm</code>：<span class="v v-ask">Ask</span>。<code>active</code>：传递 incoming。其他类别直接通过。</td>
+        <td><code>mode</code>（<code>observe</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-clamp</code></td>
+        <td>能力的顶层数值参数</td>
+        <td>从不改变判定。改写参数。</td>
+        <td><code>envelopes</code>（空映射）：能力，然后是参数，然后是 <code>[min, max]</code></td>
+      </tr>
+      <tr>
+        <td><code>rule-estop</code></td>
+        <td><code>estop_engaged</code>（在 <code>RuleCtx</code> 中），能力的 <code>risk_level</code></td>
+        <td>急停触发期间，<span class="v v-deny">Deny</span> 任何风险等级高于 <code>none</code> 的能力。</td>
+        <td>无</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p><strong><code>rule-whitelist</code>。</strong>这是运维人员对“这台机器今天可以做什么”的静态声明。配置档修补这一行时，列表是整体替换，从不合并。</p>
+  <p><strong><code>rule-fsm</code>。</strong>它自己保留了一份“能否运动”的判断，因为上下文里只带有状态机的快照。内置的 <code>recover</code> 能力是从急停恢复的唯一途径，所以要用状态机状态来保护它，而不是放开。</p>
+  <p><strong><code>rule-run-mode</code>。</strong>默认值是 <code>observe</code>，所以忘了设置时机器人会保持不动。语音、查询和 <code>stop</code> 不受影响。配置包 <code>unitree-real.yaml</code> 设为 <code>confirm</code>，其他配置包都设为 <code>active</code>。</p>
+  <p><strong><code>rule-clamp</code>。</strong>它只改动提案中已有的参数，而且只针对 <code>envelopes</code> 中列出的能力。它不会补上缺失的参数。顺序反了的一对，如 <code>[3, 1]</code>，会被当作 <code>[1, 3]</code>，边界为 <code>NaN</code> 时则跳过该参数。它只遍历顶层键，所以够不到双臂能力里嵌套的各臂对象。改写后的参数会再对照该能力自己的 schema检查一次。</p>
+  <p><strong><code>rule-estop</code>。</strong>触发标志由准入服务计算：<code>estop_flag</code> 文件存在（多数随附配置包中是 <code>./run/estop</code>，未配置时是 <code>/tmp/oeh_estop</code>），或者 <code>estop</code> 状态寄存器为 true。规则自己不做任何 I/O。风险为 <code>none</code> 的能力（<code>say</code>、<code>ask_human</code>、<code>stop</code>）仍可通过。</p>
+
+  <h2>运动与感知规则</h2>
+  <p>这四条规则出现在 G1 配置包（<code>base</code>、<code>unitree-sim</code>、<code>unitree-real</code>）和 <code>dev-*</code> 配置包中。它们读取提炼器写入的状态：流的新鲜度、姿态，以及地面场景的样子。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>规则</th><th>读取</th><th>判定</th><th>配置（默认值）</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-watchdog</code></td>
+        <td><code>last_frame_t_kernel.&lt;stream&gt;</code>，内核时间</td>
+        <td>仅限运动。列出的某个流没有帧时间，或其最后一帧比限值更旧时 <span class="v v-deny">Deny</span>。</td>
+        <td><code>streams</code>：流到最大帧龄（秒）的映射（<code>lowstate: 0.5</code>，<code>head_rgb: 2.0</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-pose</code></td>
+        <td><code>gravity_proj_z</code></td>
+        <td>仅限运动。值缺失、不是有限数，或高于限值时 <span class="v v-deny">Deny</span>。</td>
+        <td><code>min_gravity_z</code>（<code>-0.85</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-scene</code></td>
+        <td><code>clear_path</code>、<code>nearest_obstacle_m</code>、<code>nearest_person_m</code></td>
+        <td>对运动类能力：路径不通畅或未知，或范围内有障碍物或人时 <span class="v v-deny">Deny</span>。对手势类能力：范围内有人时 <span class="v v-deny">Deny</span>。</td>
+        <td><code>obstacle_m</code>（<code>0.6</code>），<code>person_m</code>（<code>0.8</code>），<code>gesture_person_m</code>（<code>0.5</code>），<code>motion_caps</code>（<code>walk, approach, turn</code>），<code>gesture_caps</code>（<code>gesture, static_pose</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-dryrun</code></td>
+        <td>预测器服务，状态键 <code>vx</code>、<code>vy</code>、<code>wz</code>，场景距离，提案的指令和 <code>duration_s</code></td>
+        <td>仅限运动。预测轨迹进入包络、时长为零、为负或不是有限数、某个距离不是有限数，或预测器失败时 <span class="v v-ask">Ask</span>。从不 Deny。</td>
+        <td><code>obstacle_m</code>（<code>0.5</code>），<code>person_m</code>（<code>1.0</code>）</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p><strong><code>rule-watchdog</code>。</strong>它拿帧自带的时间戳与决策时间比较。不能用寄存器的写入时间，因为提炼器每个周期都会重写寄存器，它看起来永远是新的。随附的配置包覆盖了默认值，只列出 <code>lowstate</code>。</p>
+  <p><strong><code>rule-pose</code>。</strong><code>gravity_proj_z</code> 是重力在本体 z 轴上的投影，直立时约为 -1，机器人倾倒时趋近 0。值缺失就是 Deny，因为这意味着没有人在监视姿态。</p>
+  <p><strong><code>rule-scene</code>。</strong>距离键有三种读数，彼此区分：<code>null</code> 表示视野内没有东西，算作很远；键缺失或不是数字表示未知，是 Deny。对运动类能力，<code>clear_path</code> 必须是布尔值 <code>true</code>。不在这两个列表中的能力直接通过。</p>
+  <p><strong><code>rule-dryrun</code>。</strong>它把提议的指令交给预测器（随附配置包中是运动学外推器），并报告预测距离第一次越过限值的时刻。最小距离以 <code>dryrun</code> 详情的形式写入审计追踪，而不写入 params。它是唯一注入 <code>predictor</code> 服务的规则，所以没有预测器时它保持 Pending，这也是任何使用它的配置包都必须把它放进 <code>required_rules</code> 的原因。</p>
+
+  <h2>机械臂操作规则</h2>
+  <p>有六条规则为双臂配置而设，只出现在 <code>bundles/robodojo-arx-x5.yaml</code> 中。它们默认值里的能力名称（<code>arx_x5_*</code>）来自那款机械臂的插件。第七条 <code>rule-eef-target</code> 是更严格的备选闸门，没有任何配置包使用。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>规则</th><th>读取</th><th>判定</th><th>配置（默认值）</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-mode</code></td>
+        <td>能力名称，自己的配置</td>
+        <td><span class="v v-deny">Deny</span> 属于 <code>exploration_only</code> 的能力，当模式为 <code>evaluation</code> 时。<code>exploration</code> 模式下全部放行。</td>
+        <td><code>mode</code>（<code>evaluation</code>），<code>exploration_only</code>（<code>arx_x5_reset</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-step-reserve</code></td>
+        <td><code>native_steps_remaining</code></td>
+        <td>仅限运动，跳过 <code>exempt</code>。寄存器未知、不是整数、为负，或低于储备时 <span class="v v-deny">Deny</span>。</td>
+        <td><code>reserve_steps</code>（<code>120</code>），<code>exempt</code>（<code>arx_x5_return_to_start</code>，<code>arx_x5_wait</code>，<code>arx_x5_reset</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-carry-speed</code></td>
+        <td><code>holding.left</code>、<code>holding.right</code>，参数 <code>speed</code></td>
+        <td>任一 holding 寄存器不是布尔值时 <span class="v v-deny">Deny</span>。其他情况只改写参数。</td>
+        <td><code>caps</code>（<code>arx_x5_move_eef</code>，<code>arx_x5_move_relative</code>），<code>max_carry_speed</code>（<code>0.4</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-hold-no-rotation</code></td>
+        <td><code>holding.*</code>、<code>eef_position.&lt;arm&gt;</code>、<code>eef_quaternion.&lt;arm&gt;</code>，各臂参数 <code>drot_rotvec</code>、<code>dyaw_deg</code>、<code>quaternion_wxyz</code>、<code>position</code>、<code>dx</code>、<code>dy</code>、<code>dz</code></td>
+        <td>持物时：旋转超过限值、字段或寄存器读不出来、某条臂为 null，或某条臂同时给出 <code>position</code> 与 <code>dx/dy/dz</code> 时 <span class="v v-deny">Deny</span>。其他情况改写参数。</td>
+        <td><code>caps</code>（同上两项），<code>max_rot_rad</code>（<code>0.05</code>），<code>max_translation_m</code>（<code>0.03</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-keepout</code></td>
+        <td><code>placement_verified.*</code>（<code>xyz</code>，可选 <code>radius_m</code>），<code>eef_position.&lt;arm&gt;</code>，各臂目标参数</td>
+        <td>从当前末端执行器到目标的直线路径从某个受保护点的半径内经过时，<span class="v v-ask">Ask</span> 或 <span class="v v-deny">Deny</span>（由 <code>verdict</code> 决定）。受保护条目或臂的位姿读不出来时 <span class="v v-deny">Deny</span>。</td>
+        <td><code>caps</code>（同上两项），<code>radius_m</code>（<code>0.10</code>），<code>verdict</code>（<code>ask</code>；只接受 <code>ask</code> 或 <code>deny</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-finish-gate</code></td>
+        <td>参数 <code>status</code>、<code>gripper_cmd.left</code>、<code>gripper_cmd.right</code>、<code>arms_home</code></td>
+        <td><code>finish</code> 声明成功，而且某个夹爪指令低于最小值或 <code>arms_home</code> 不是 <code>true</code> 时 <span class="v v-ask">Ask</span>。从不 Deny。</td>
+        <td><code>cap</code>（<code>arx_x5_finish</code>），<code>min_gripper_cmd</code>（<code>0.8</code>）</td>
+      </tr>
+      <tr>
+        <td><code>rule-eef-target</code></td>
+        <td>寄存器 <code>eef.pose</code> 及其帧龄；参数 <code>position</code>、<code>quaternion_wxyz</code>、<code>gripper_close</code>、<code>steps</code></td>
+        <td>仅针对能力 <code>eef_target</code>。位姿缺失、无效或过期，参数格式错误或 <code>steps</code> 不在 1 到 5 之间，或目标与位姿相距超过 5 cm 或 0.35 rad 时 <span class="v v-deny">Deny</span>。从不钳位。</td>
+        <td><code>adapter_source</code>（必填，必须以 <code>rpc:</code> 开头），<code>max_age_s</code>（必填，有限且为正）；无默认值</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p><strong><code>rule-mode</code>。</strong>探索和评测是两个配置档，不是运行时开关。这条规则不从状态读取任何东西。在 <code>robodojo-eval.yaml</code> 中它沿用配置包里的 <code>evaluation</code>，而 <code>robodojo-explore.yaml</code> 把它修补为 <code>exploration</code>。给出其他模式字符串时，插件拒绝启动。</p>
+  <p><strong><code>rule-step-reserve</code>。</strong>储备是为了留下足够的原生步数，让双臂回到原位。这条规则只对 <code>motion</code> 类生效，所以 <code>control</code> 类的 <code>finish</code> 能力本来就在它之外，不能加入 <code>exempt</code>。</p>
+  <p><strong><code>rule-carry-speed</code>。</strong>任一只手持物时，<code>speed</code> 若高于 <code>max_carry_speed</code>，会被改写成这个上限。提案里没有 <code>speed</code> 时，它不会补上。两个 holding 寄存器都必须是布尔值：<code>null</code> 表示未知，是 Deny。</p>
+  <p><strong><code>rule-hold-no-rotation</code>。</strong>它有意分两遍执行。第一遍只读，遇到任何问题就拒绝，所以参数保持不变。之后第二遍才把过长的平移沿自己的方向缩放到 <code>max_translation_m</code>。相对运动缩放它的 <code>dx</code>、<code>dy</code>、<code>dz</code>，绝对运动则根据当前位姿算出一个新的 <code>position</code>。顺序很重要，因为规则链会保留一条后来拒绝的规则所做的改动，并为一个从未执行的步骤记录钳位。</p>
+  <p><strong><code>rule-keepout</code>。</strong>它检验的是受保护点到运动线段的距离，而不是到终点的距离，所以即使两端都很远，擦过已放置物体的路径也会被发现。受保护点来自所有以 <code>placement_verified.</code> 开头的状态键。一个都没有时，规则通过。配置包使用 <code>deny</code>，探索配置档把它修补为 <code>ask</code>。</p>
+  <p><strong><code>rule-finish-gate</code>。</strong>失败或放弃的 finish 从不受闸门限制，所以回合总能被关闭。最严的答复有意设为 Ask：由配置档中的审批方决定，而在评测配置档里，<code>approval-auto</code>（<code>allow: false</code>）会把这个 Ask 变成拒绝。</p>
+  <p><strong><code>rule-eef-target</code>。</strong>它的插件不只是注册一条规则。它注入 <code>world-log</code>、<code>state</code> 和 <code>fsm</code>，只监听配置的适配器来源发出的事件，并把 <code>eef.pose</code>、<code>env.step</code>、<code>env.remaining_steps</code> 和 <code>task.instruction</code> 写入状态。收到第一个有效位姿时，它把状态机从 <code>BOOT</code> 推进到 <code>STANDING</code>。限值（5 cm、0.35 rad、1 到 5 步）是文件里的常量，不是设置。</p>
+
+  <h2>谁会改写参数</h2>
+  <p><code>rule-clamp</code> 顶部的注释说它是规则链上唯一编辑 params 的规则。代码与此不符：有三条规则会改写 params。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>规则</th><th>改写什么</th><th>是否同时改变判定</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-clamp</code></td>
+        <td>顶层数值参数，限制到配置的 <code>[min, max]</code> 内</td>
+        <td>否</td>
+      </tr>
+      <tr>
+        <td><code>rule-carry-speed</code></td>
+        <td><code>speed</code>，持物时下调到 <code>max_carry_speed</code></td>
+        <td>holding 寄存器未知时 Deny</td>
+      </tr>
+      <tr>
+        <td><code>rule-hold-no-rotation</code></td>
+        <td>各臂平移（<code>dx/dy/dz</code> 或 <code>position</code>），持物时缩放到 <code>max_translation_m</code></td>
+        <td>出现旋转或输入读不出来时 Deny</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p>其余所有规则都接收 <code>params</code>（类型为 <code>&amp;mut Value</code>），但不去动它。规则链在每条规则前后比较 params，把变化的一对记为 <code>clamped</code>，在系统中表现为 <code>act/clamped</code>。如果到达某条规则的判定已经是 Deny，它的改动会被撤销。改动后的 params 随后再对照能力自己的模式校验一次，所以产生无效值的改写会在 <code>rules</code> 阶段变成拒绝。</p>
+
+  <h2>各配置包的规则</h2>
+  <p>有标记表示该配置包里有这条规则的一行。其中每条规则也都在该配置包的 <code>required_rules</code> 中。<code>profiles/</code> 里的配置档要么整体使用一个配置包，要么（<code>g1-mock</code> 和 <code>g1-sim-scripted</code>）使用 <code>base</code> 并加上一个审批方。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>规则</th><th>base</th><th>unitree-sim</th><th>unitree-real</th><th>dev-native</th><th>dev-mock</th><th>dev-mock-rpc</th><th>dev-adapter</th><th>robodojo-arx-x5</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>rule-whitelist</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-fsm</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-run-mode</code></td>
+        <td>active</td>
+        <td>active</td>
+        <td>confirm</td>
+        <td>active</td>
+        <td>active</td>
+        <td>active</td>
+        <td>active</td>
+        <td>active</td>
+      </tr>
+      <tr>
+        <td><code>rule-estop</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-clamp</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-watchdog</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-pose</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-scene</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-dryrun</code></td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>是</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td><code>rule-mode</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-step-reserve</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-carry-speed</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-hold-no-rotation</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-keepout</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-finish-gate</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>是</td>
+      </tr>
+      <tr>
+        <td><code>rule-eef-target</code></td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+      </tr>
+      <tr>
+        <td>行数 / 必需</td>
+        <td class="num">9 / 9</td>
+        <td class="num">9 / 9</td>
+        <td class="num">9 / 9</td>
+        <td class="num">9 / 9</td>
+        <td class="num">8 / 8</td>
+        <td class="num">8 / 8</td>
+        <td class="num">8 / 8</td>
+        <td class="num">11 / 11</td>
+      </tr>
+    </tbody>
+  </table></div>
+  <p>这张表支持上文的分组。五条规则为所有配置包共有。另外四条（<code>watchdog</code>、<code>pose</code>、<code>scene</code>、<code>dryrun</code>）属于 G1 配置包和模仿它们的 <code>dev-*</code> 配置包，其中 <code>dryrun</code> 还需要 <code>predict-kinematic</code> 行，只有四个配置包带有它。机械臂配置包把这四条换成六条机械臂规则。各配置包的设置也不同：<code>rule-clamp</code> 中 <code>walk</code> 的包络在 <code>base</code>、<code>unitree-*</code> 和 <code>dev-adapter</code> 中比在 <code>dev-mock*</code> 和 <code>dev-native</code> 配置包中更宽，而机械臂配置包改为限制机械臂能力。</p>
+
+  <h2>相关页面</h2>
+  <div class="related">
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>围绕规则链的流水线。</span></a>
+    <a class="o" href="invariants.zh.html"><b>四条不变式</b><span>规则只能收紧。</span></a>
+    <a class="s" href="kernel.zh.html"><b>内核装配</b><span>配置档如何选择并修补规则行。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>

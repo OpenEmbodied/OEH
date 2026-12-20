@@ -1,0 +1,153 @@
+# R2 on RoboDojo's full Generalization category (docs/r2-generalization/README.md): OpenWAM-Alpha-Sim-RoboDojo (2c13022)
+# reviewed every chunk by GPT-6 Astra (xhigh) through OEH review mode with the v2 teacher-side guard
+# (review.guard = oeh_policy.review_guard.EXAMPLE), the formal round's review arm. Below `schema:` this is
+# robodojo-review-panel60-guard.yaml except what carries a "gen:" comment: campaign_id, roots and paths on the PAI 5090
+# node (the shared RoboDojo/OpenWAM environment under /root/mtf/oeh-campaign, read only; our checkout and results under
+# /root/wrs), the panel (task-panel-robodojo-generalization.json: 12 tasks x standard/_random x seeds 0-2, every
+# layout), roles (spare layouts), no direct condition and no comparisons, compute (one shared OpenWAM service on one
+# GPU, three simulators on another), first_decision_seconds and the teacher's accounts file.
+# Run order and the native skip rule: ops/campaigns/r2-generalization/gen_pick.py.
+schema: oeh.eval.matrix.v1
+campaign_id: r2-generalization-5090   # gen:
+roots:                        # gen: the node's checkout and our campaign root
+  oeh: /root/wrs/oeh-gen
+  campaign: /root/wrs/oeh-campaign
+  shared: /root/mtf/oeh-campaign
+panel: ${oeh}/python/oeh-eval/examples/task-panel-robodojo-generalization.json   # gen:
+state: ${campaign}/state-gen   # gen: overlay naming /root/wrs/oeh-gen and its kernel
+roles: [pilot, real, spare]   # gen: spares run only when gen_pick.py skips a layout
+
+defaults:
+  split: development
+  wall_seconds: 21600         # per attempt, identical for every condition; a safety net, not a budget (amendment 3:
+                              # a review episode of 1000-1600 native steps takes hours; 10800 s cut some)
+  decision_seconds: 60        # OEH fast per-decision limit: 60 + 15 s fits the official client's 120 s per call
+                              # (oeh-v1's 12 RoboDojo OEH attempts: OpenWAM calls median 1.1 s, max 7.2 s)
+  compute:                    # gen: one OpenWAM service (GPU set at serve time) and three simulators (matrix run --gpu)
+    concurrency: 3
+    policy_gpu: 0
+    env_gpu: 0
+    serving: {mode: shared, sessions_per_gpu: 3, manifest_root: "${campaign}/serving", service_pool: wrs-gen-5090,
+              pool_scope: host}
+  evidence:
+    direct: [native_result, initial_observation, proposed_actions, runner_log]
+    oeh: [native_result, initial_observation, proposed_actions, executed_actions, oeh_admission, oeh_receipt, runner_log]
+
+conditions:                   # gen: R2 alone
+  - {id: openwam_oeh_review, role: oeh_review, display_name: OpenWAM reviewed by GPT-6 Astra through OEH (review mode)}
+
+# The oeh_review teacher (oeh_policy.contracts.validate_review; compile adds each case's task and control_hz). A call of
+# the official loop ends within call_seconds (90 + 15 s bound, under the client's 120 s); a later decision holds the
+# robot one step and stays pending. The teacher runs on the user's Codex quota (formal-protocol amendment 2): the
+# app-server reads its logins from the directories the accounts file lists (paths, never credentials); a login at its
+# usage limit hands the thread to the next; usage rows carry tokens, no price (a subscription).
+review:
+  call_seconds: 90
+  hold_reserve_s: 12
+  first_call_extra_seconds: 0
+  teacher_max_wait_s: 900
+  turn_seconds: 1800
+  empty_candidate_holds: 3
+  max_decisions: 0
+  guard:                      # formal: v2 teacher-side switches (oeh_policy.review_guard)
+    enforce: true             # = review_guard.EXAMPLE and examples/openwam-review-v2.template.json's block
+    handback_failed: 3
+    handback_still: 2
+    handback_home: true
+    after_home: true
+    release_check: 2
+    wrist_turn_deg: 120
+    final_home_steps: 40
+    show_bounds: true
+    grip_note: true
+    reason_note: true
+    hold_grip: true
+    even_eef: true
+    home_lift: true
+  teacher:
+    api: codex_app_server
+    model: gpt-6-astra
+    reasoning_effort: xhigh
+    codex_accounts_file: ${campaign}/codex-accounts-gen.txt   # gen: review-4 first, then the other logged-in wrs logins
+    codex_program: codex
+    image_max_edge: 480
+    request_timeout_s: 150
+    max_attempts: 4
+    retry_delays_s: [5, 15, 30]
+    max_invalid: 6
+    prune_above_tokens: 180000
+    context_images: 6
+
+# Required by the spec schema; used only by an oeh_hybrid condition. 4 x 25 + (30 - 25) + 15 = 120 s, the most a
+# hybrid call may take under the official client (Codex calls in oeh-v1: median 18.6 s, max 36.5 s, so a 25 s limit
+# ends some slow decisions early; a harness that needs longer ones must not hold the call, see the header).
+brain:
+  provider: codex
+  model: gpt-6-sol
+  reasoning_effort: high
+  codex_version: 0.155.1
+  providers: ${oeh}/providers/default.yaml
+  max_calls: 40
+  max_tokens: 2048
+  decision_seconds: 25
+  quota_stop_percent: 85
+  usage_source: codex exec --json turn usage events
+
+escalation:
+  review_period_s: 15
+  cooldown_s: 5
+  stall_window_s: 2
+  stall_min_travel_m: 0.01
+  stall_gripper_reversals: 3
+
+# Isaac Sim's rendering is not reproducible run to run (L11): RoboDojo pairs share seed, layout and the initial state
+# without its images; action parity is a tolerance diagnostic.
+comparisons: []                # gen: one condition
+
+benchmarks:
+  robodojo:
+    adapter: robodojo
+    enabled: true
+    root: ${shared}/RoboDojo   # gen:
+    xpolicylab_root: ${shared}/RoboDojo/XPolicyLab
+    pins: {robodojo: ee67a1468510da7624a089164402359f2afc72c8, xpolicylab: fa431ecd893ee706883e64fe5fe1464ec8cd928d}
+    embodiment: dual_arm_ee16
+    sim_env: RoboDojo
+    sim_freeze: pip-freeze-RoboDojo.txt
+    simulator: {label: Isaac Sim 5.1, packages: [isaacsim, isaaclab, nvidia-curobo, torch]}
+    policy_env: ${shared}/envs/openwam   # gen:
+    policy_freeze: pip-freeze-openwam.txt
+    checkpoint:
+      name: OpenWAM-Alpha-Sim-RoboDojo
+      revision: 2c1302294e3ba8319bbdb2c803b7a27de9292d03
+      label: OpenWAM-Alpha-Sim-RoboDojo-2c13022
+      dir: ${shared}/checkpoints/OpenWAM-Alpha-Sim-RoboDojo   # gen:
+      model_id: OpenWAM-Alpha-Sim-RoboDojo
+    policy_dirs:
+      direct: ${shared}/RoboDojo/XPolicyLab/policy/OEHEvalOpenWAMShared   # gen: unused (no direct condition)
+      oeh: ${shared}/RoboDojo/XPolicyLab/policy/OEHEvalOEHInternalPolicy
+    oeh_endpoint: uds://per-episode oeh_policy.runtime rpc.sock (OEHInternalPolicy kernel, spawned per attempt)
+    templates:
+      fast: ${oeh}/python/oeh-policy/examples/openwam-fast.template.json
+      hybrid: ${oeh}/python/oeh-policy/examples/openwam-hybrid.template.json
+      review: ${oeh}/python/oeh-policy/examples/openwam-review.template.json
+    asset_manifest: ${shared}/robodojo-asset-manifest.json   # gen:
+    identity_files: ["{root}/env_cfg/{env_cfg}.yml", "{root}/task/RoboDojo/config/{task}.yml"]
+    # Each case's step limit is read from its pinned task file (panel60's tasks differ); the first call of an episode
+    # (OpenWAM's warm-up) gets 30 s, all later ones decision_seconds. The templates' 300 s first-call value is the
+    # LIBERO clients' allowance and never fits RoboDojo's 120 s client.
+    step_limit: {file: "{root}/task/RoboDojo/tasks/{task}.py", pattern: 'self\.step_lim\s*=\s*(\d+)'}
+    first_decision_seconds: 60   # gen: the 5090 node's value (mtf open8 locks); the first chunk on a fresh session
+    layout_selection: robodojo_resume_manifest
+    launch_environment:
+      PYTHONPATH: ${oeh}/python/oeh-eval:${oeh}/python/oeh-policy:${oeh}/python/oeh-sdk
+    control_hz: 25
+    control_hz_source: RoboDojo ee67a14 env_cfg/sim/sim_config.yml (dt 0.004, render_interval 10) and env_cfg/arx_x5.yml (collect_freq 25)
+    env_cfg: arx_x5
+    action_type: ee
+    max_chunk_steps: 32
+    inputs:
+      permitted_observations: [vision, state, instruction, task_instruction, env_idx]
+      action_limits: {source: RoboDojo native validator, gripper_opening: [0.0, 1.0], parity_atol: 1.0e-5}
+    gpt_inputs: [cam_head, cam_left_wrist, cam_right_wrist, ee_state, gripper_command_ledger, task_instruction,
+                 phase, previous_receipt]

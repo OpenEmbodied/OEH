@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenEmbodied Harness 是如何构成的</title>
+<meta name="claude:search" content="OpenEmbodied Harness（OEH）架构总览。OEH 是用 Rust 写成的开源运行时治理内核，面向具身智能体。本页讲内核在算法与机器人底层总线之间的位置，一条提案经过准入的路径，唯一的世界日志，脑与适配器两道接缝，边界协议，以及代码地图。属于 OEH Atlas。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="atlas.css">
+<link rel="alternate" hreflang="en" href="overview.html">
+<script src="atlas-theme.js"></script>
+</head>
+<body data-layer="kernel">
+<div class="bar">
+  <a class="mark" href="index.zh.html">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg>
+    OEH Atlas
+  </a>
+  <span class="crumb">/ <b>从这里开始</b></span>
+  <span class="spacer"></span>
+  <a class="lang" href="overview.html" lang="en" hreflang="en">English</a>
+  <a class="tomap" href="index.zh.html">回到地图</a>
+</div>
+<div class="frame">
+<main>
+  <span class="eyebrow">架构总览</span>
+  <h1>OpenEmbodied Harness 是如何构成的</h1>
+  <p class="lede">OEH 是面向具身智能体的运行时治理内核。它位于机器人的底层总线之上，决定做什么的算法之下。它不做规划，也不驱动电机。它只决定一个被提议的运动能否执行，在运动执行期间用租约管住它，并把发生的一切按顺序记成一份记录。</p>
+  <div class="src"><span>源码</span><code>crates/oeh-kernel</code><code>crates/oeh-admission</code><code>crates/oeh-proto</code><code>crates/oeh-rpc</code><code>crates/oeh-distill</code><code>crates/oeh-brain</code><code>python/oeh-sdk</code></div>
+
+  <h2>它在哪一层</h2>
+  <p>无论是哪种算法，都以<em>脑（brain）</em>的身份接入内核。无论是哪种机器人或仿真器，本体都以<em>适配器（adapter）</em>的身份接入。数据向上流：适配器送来的帧和事件被提炼成状态和日志条目，再以观测的形式送到脑。控制向下流：脑把提案交给内核，内核先做判定，然后才让适配器行动。脑和本体之间没有直连的通路。</p>
+  <figure>
+    <svg viewBox="0 0 880 560" role="img" aria-label="算法位于内核之上，以脑的身份接入。底层总线位于下方，通过适配器接入。观测从内核的记录升到脑。脑的提案进入准入流水线，只有通过准入的提案才会作为能力调用下发给适配器。">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+      </defs>
+      <!-- algorithms -->
+      <text x="30" y="26" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-seams)">算法，以脑的身份接入</text>
+      <g style="fill:color-mix(in srgb, var(--l-seams) 11%, var(--surface));stroke:var(--l-seams)" stroke-width="1.2">
+        <rect x="60" y="40" width="170" height="56" rx="8"/><rect x="250" y="40" width="170" height="56" rx="8"/>
+        <rect x="440" y="40" width="190" height="56" rx="8"/><rect x="650" y="40" width="170" height="56" rx="8"/>
+      </g>
+      <g font-size="13" text-anchor="middle" fill="currentColor" font-weight="600">
+        <text x="145" y="73">学习型策略</text><text x="335" y="73">语言模型智能体</text>
+        <text x="535" y="73">规划器</text><text x="735" y="73">你的代码</text>
+      </g>
+      <!-- kernel -->
+      <rect x="30" y="146" width="820" height="224" rx="12" stroke-width="1.4" style="fill:color-mix(in srgb, var(--l-control) 6%, var(--surface));stroke:var(--l-control)"/>
+      <text x="48" y="168" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-control)">OEH 内核 &#183; 记录</text>
+      <text x="566" y="168" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-control)">OEH 内核 &#183; 准入</text>
+      <g stroke-width="1.2" style="fill:var(--surface);stroke:var(--l-control)">
+        <rect x="60" y="191" width="120" height="40" rx="6"/><rect x="210" y="191" width="130" height="40" rx="6"/><rect x="370" y="191" width="100" height="40" rx="6"/>
+        <rect x="60" y="281" width="120" height="40" rx="6"/><rect x="210" y="281" width="130" height="40" rx="6"/><rect x="370" y="281" width="100" height="40" rx="6"/>
+        <rect x="500" y="191" width="100" height="40" rx="6"/><rect x="620" y="191" width="90" height="40" rx="6"/><rect x="730" y="191" width="100" height="40" rx="6"/>
+        <rect x="500" y="281" width="200" height="40" rx="6"/><rect x="730" y="281" width="100" height="40" rx="6"/>
+      </g>
+      <g font-size="12.5" text-anchor="middle" fill="currentColor">
+        <text x="120" y="216">世界日志</text><text x="275" y="216">游标 + 唤醒</text><text x="420" y="216">观测</text>
+        <text x="120" y="306">帧存储</text><text x="275" y="306">提炼器</text><text x="420" y="306">状态 + 状态机</text>
+        <text x="550" y="216">词汇表</text><text x="665" y="216">规则</text><text x="780" y="216">审批</text>
+        <text x="600" y="299">执行</text><text x="600" y="314" font-size="10.5">单个运动槽，带租约</text><text x="780" y="306">复查</text>
+      </g>
+      <g fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ah)">
+        <path d="M180 211H208"/><path d="M340 211H368"/>
+        <path d="M180 301H208"/><path d="M340 301H368"/>
+        <path d="M250 281L150 233"/>
+        <path d="M600 211H618"/><path d="M710 211H728"/>
+        <path d="M665 231V279"/><path d="M780 231V279"/><path d="M730 301H702"/>
+        <path d="M420 191V98"/><path d="M550 96V189"/>
+        <path d="M120 418V323"/><path d="M600 321V416"/>
+      </g>
+      <g font-size="11" fill="currentColor">
+        <text x="216" y="249">事件</text>
+        <text x="671" y="258">Allow</text><text x="786" y="258">已批准</text><text x="720" y="184" text-anchor="middle">Ask</text>
+        <text x="412" y="128" text-anchor="end">观测，唤醒时推送</text>
+        <text x="558" y="128" class="mono">turn/propose</text>
+        <text x="128" y="398">帧，事件</text>
+        <text x="608" y="398" class="mono">capability/execute</text>
+      </g>
+      <!-- adapters -->
+      <text x="250" y="408" font-size="11" font-weight="600" letter-spacing="1.4" style="fill:var(--l-seams)">适配器</text>
+      <g stroke-width="1.2" style="fill:color-mix(in srgb, var(--l-seams) 11%, var(--surface));stroke:var(--l-seams)">
+        <rect x="60" y="420" width="170" height="50" rx="8"/><rect x="250" y="420" width="170" height="50" rx="8"/>
+        <rect x="440" y="420" width="190" height="50" rx="8"/><rect x="650" y="420" width="170" height="50" rx="8"/>
+      </g>
+      <g font-size="13" text-anchor="middle" fill="currentColor" font-weight="600">
+        <text x="145" y="450">机器人适配器</text><text x="335" y="450">传感器旁路进程</text>
+        <text x="535" y="450">仿真器适配器</text><text x="735" y="450">审批控制台</text>
+      </g>
+      <line x1="60" y1="496" x2="820" y2="496" stroke="currentColor" stroke-width="1.4"/>
+      <text x="440" y="518" font-size="11" font-weight="600" letter-spacing="1.4" text-anchor="middle" fill="currentColor">底层总线</text>
+      <text x="440" y="538" font-size="12" text-anchor="middle" fill="currentColor">厂商控制栈、仿真器、设备驱动</text>
+    </svg>
+    <figcaption>适配器和外部的脑各自在独立进程中运行，通过边界协议与内核通信。被规则拒绝或无人批准的提案，在日志里记为拒绝，到不了最下面一排。</figcaption>
+  </figure>
+
+  <h2>它保证什么</h2>
+  <p>内核很小，因为它只需要保证四件事成立。其余的都是插件。</p>
+  <div class="cards two">
+    <div class="card"><h3>脑从不直接碰本体</h3><p>在一个回合里，脑只能做两件事：提议，以及结束回合。说话和询问人类也是提案。只有内核执行了通过准入的提案，运动才会发生。</p></div>
+    <div class="card"><h3>规则只能收紧</h3><p>判定只往一个方向走，从 <span class="v v-allow">Allow</span> 到 <span class="v v-ask">Ask</span> 再到 <span class="v v-deny">Deny</span>。试图放宽判定的规则会被视为篡改，结果变成 Deny。</p></div>
+    <div class="card"><h3>未知即不动</h3><p>规则读不到所需的状态时，只能答 Deny 或 Ask，不会答 Allow。Ask 没有审批方接入，或超时无人回应，都算拒绝。只要配置档里有插件失败，<code>oeh run</code> 就不会启动它。</p></div>
+    <div class="card"><h3>厂商差异留在适配器里</h3><p>适配器声明自己发布哪些流，能执行哪些能力。上面的各层都依据这些声明工作。</p></div>
+  </div>
+  <p><a href="invariants.zh.html">不变式页面</a>列出了每一条在代码中的哪里被强制执行，以及由哪些测试守住。</p>
+
+  <h2>一条提案的路径</h2>
+  <p>流水线是固定的。每一步都写一条事件，事件带有发起它的回合的 trace id。</p>
+  <ol class="steps">
+    <li><div><strong>已提议。</strong>内核记录 <code>act/proposed</code>。</div></li>
+    <li><div><strong>词汇表。</strong>能力必须已注册，参数必须通过该能力自己的 schema。否则提案在任何规则运行之前就被拒绝。</div></li>
+    <li><div><strong>规则链。</strong>内核对时钟、机器人状态机、提炼状态和急停标志取一份快照，所有启用的规则依次基于这份快照求值。每条规则返回 <span class="v v-allow">Allow</span>、<span class="v v-ask">Ask</span> 或 <span class="v v-deny">Deny</span>，规则链保留最紧的那个答案。改动了参数的规则会留下 <code>act/clamped</code>；试图放宽判定的规则会留下 <code>safety/tamper_attempt</code>。</div></li>
+    <li><div><strong>判定。</strong>Deny 以 <code>act/refused</code> 结束。Ask 会发给已接入的审批方，带超时，默认 20 s；没有审批方或无人回应都算拒绝。批准之后，规则会在新的快照上再运行一次：出现 Deny 就终止提案，再次出现 Ask 则记为 <code>act/recheck</code>，不再重复询问。</div></li>
+    <li><div><strong>已准入。</strong>内核记录 <code>act/admitted</code>。新的运动会抢占正在运行的运动，机器人状态机被推进到 <code>ACTING</code>。</div></li>
+    <li><div><strong>已执行。</strong>先是 <code>act/started</code>，然后执行器运行，最后是 <code>act/result</code>。运行期间，每 200 ms 复查一次规则，每 100 ms 复查一次租约。复查失败、心跳丢失、急停，或状态机离开 <code>ACTING</code>，都会撤销这次执行。</div></li>
+  </ol>
+  <p>详见<a href="admission.zh.html">准入与执行</a>和<a href="rules.zh.html">规则目录</a>。</p>
+
+  <h2>一个时钟，一份记录</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>形式</th><th>存放位置</th><th>用途</th></tr></thead>
+    <tbody>
+      <tr><td>帧</td><td><code>FrameStore</code>，每个流一个环</td><td>高频的传感器和状态采样。帧的字节经共享内存传输，不走 JSON-RPC。</td></tr>
+      <tr><td>世界事件</td><td><code>WorldLog</code></td><td>对所有已发生之事的有序记录。每条事件的序号和时间都由内核分配。</td></tr>
+      <tr><td>提炼状态</td><td><code>StateRegistry</code> 和机器人状态机</td><td>每个具名事实的最新值，附带来源和时效。提炼器写入，规则读取。</td></tr>
+      <tr><td>观测</td><td>按脑、按回合构建</td><td>展示给脑看的内容：默认最多 32 条事件和 8 KiB，按键合并，按显著度裁剪。唤醒脑的那条事件一定保留。</td></tr>
+    </tbody>
+  </table></div>
+  <p>每个脑在世界日志上都有一个游标。唤醒策略把事件种类映射到五个动作之一：<code>ignore</code>、<code>accumulate</code>、<code>wake</code>、<code>steer</code> 或 <code>interrupt</code>。快脑和慢脑用的是同一份内核代码，只是唤醒策略不同。详见<a href="world-log.zh.html">世界日志与观测</a>。</p>
+
+  <h2>上方的接缝：脑</h2>
+  <p>对内核来说，脑就是一个可以拿到观测和回合句柄，然后自己去思考的东西。它靠什么思考，内核不管：学习型策略、语言模型、规划器或脚本，接入方式都一样。</p>
+  <ul>
+    <li><strong>契约</strong>在 <code>crates/oeh-kernel</code> 中。脑拿到一个回合，可以提议，最后结束回合。它工作时可以被引导或打断。</li>
+    <li><strong>参考脑</strong>随 <code>crates/oeh-brain</code> 提供：一个模型循环，把观测渲染成文本，调用模型，再把每次工具调用转成提案。模型厂商是模型提供方文件里的条目，不是代码。</li>
+    <li><strong>外部的脑</strong>可以从任意进程经边界接入，例如通过 Python SDK。</li>
+    <li><strong>对自我修改的防护。</strong>脑可以保存技能文件和记忆笔记。所有写入都经过同一个带账本的存储。写向受保护路径的操作会被拒绝，并记为 <code>safety/tamper_attempt</code>，受保护路径包括配置包、补丁、唤醒策略和 crate。</li>
+  </ul>
+  <p>详见<a href="brains.zh.html">脑的契约与原生循环</a>。</p>
+
+  <h2>下方的接缝：适配器</h2>
+  <p>适配器是唯一知道下面是哪种本体的部分。它是一个插件，声明两件事：发布哪些流，能执行哪些能力，并持续发送心跳。它是否健康不由它自己说了算，而是内核根据心跳和各个流的新鲜程度来观察。</p>
+  <ul>
+    <li><strong>能力</strong>是整个系统的词汇表：脑只能提议某个适配器或内核自己已注册的能力。</li>
+    <li><strong>执行带租约。</strong>适配器收到 <code>capability/execute</code>，本体运动期间持续发送心跳，最后返回结果。心跳一旦停止，租约就会过期，运动槽被收回。</li>
+    <li><strong>接入可以撤销。</strong>远程适配器声明的内容会注册为效果，插件被释放时这些效果随之撤销。对内核来说，连接断开和插件被移除是同一件事。</li>
+  </ul>
+  <p>详见<a href="adapters.zh.html">适配器与能力</a>。</p>
+
+  <h2>线上协议</h2>
+  <p>内核进程之外的一切，都使用同一种 按行传输的 JSON-RPC 2.0 协议。方法表集中在一个文件里，即 <code>crates/oeh-proto/src/rpc.rs</code>，Python SDK 与它一一对应。</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>角色</th><th>调用内核</th><th>内核回调</th><th>Python SDK</th></tr></thead>
+    <tbody>
+      <tr><td>插件或适配器</td><td><code>plugin/register</code> <code>event/emit</code> <code>capability/result</code></td><td><code>capability/execute</code> <code>capability/cancel</code></td><td><code>Plugin</code></td></tr>
+      <tr><td>脑</td><td><code>brain/attach</code> <code>turn/propose</code> <code>turn/done</code></td><td><code>brain/turn</code> <code>brain/steer</code> <code>brain/interrupt</code></td><td><code>Brain</code></td></tr>
+      <tr><td>审批方</td><td><code>approval/attach</code></td><td><code>approval/request</code></td><td><code>Approver</code></td></tr>
+      <tr><td>观察者</td><td><code>robot/state</code> <code>log/tail</code> <code>log/replay</code></td><td>事件流</td><td><code>Client</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>传输有三种：Unix socket、WebSocket 和 stdio。默认只开启 Unix socket。它以 <code>0600</code> 权限创建，accept 之后还会检查对端的用户 id。详见<a href="protocol.zh.html">边界协议与 SDK</a>。</p>
+
+  <h2>装配</h2>
+  <p>内核是一个 Rust 进程。从世界日志到单条规则，它的每一部分都是插件，只有两个方法：<code>manifest()</code> 说明它需要什么、提供什么，<code>apply()</code> 负责启动它。插件在编译期注册；配置档只决定哪些行启用，以及如何配置。</p>
+  <ul>
+    <li><strong>纤程。</strong>每个启用的行会成为一个扁平有序列表中的纤程。依赖都在时它被激活；某个依赖消失时，它退回等待状态，并撤销自己的效果。</li>
+    <li><strong>一个循环。</strong>主循环从有界的操作队列取操作，默认容量 4,096，队列满时返回 <code>Busy</code>。</li>
+    <li><strong>分层。</strong><code>oeh run --profile X</code> 先按顺序叠加配置包，再叠加配置档自己的补丁，然后是用户目录下的补丁文件（如果有），最后是额外指定的补丁文件。</li>
+  </ul>
+  <p>详见<a href="kernel.zh.html">内核装配</a>。</p>
+
+  <h2>代码地图</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>路径</th><th>内容</th><th>行数</th></tr></thead>
+    <tbody>
+      <tr><td><code>crates/oeh-kernel</code></td><td>插件与纤程、世界日志、状态、观测、脑的宿主</td><td class="num">5,621</td></tr>
+      <tr><td><code>crates/oeh-admission</code></td><td>准入流水线、执行与租约、十六条规则</td><td class="num">6,802</td></tr>
+      <tr><td><code>crates/oeh-distill</code></td><td>提炼器、状态机驱动、急停读取器</td><td class="num">2,374</td></tr>
+      <tr><td><code>crates/oeh-predict</code></td><td>预测器槽位和一个运动学基线</td><td class="num">433</td></tr>
+      <tr><td><code>crates/oeh-proto</code>, <code>crates/oeh-rpc</code></td><td>边界协议及其传输</td><td class="num">8,287</td></tr>
+      <tr><td><code>crates/oeh-brain</code></td><td>参考脑、模型接口、受保护的知识存储</td><td class="num">18,206</td></tr>
+      <tr><td><code>crates/oeh-cli</code></td><td><code>oeh</code> 命令</td><td class="num">328</td></tr>
+      <tr><td><code>python/oeh-sdk</code></td><td>边界协议的 Python 一侧</td><td class="num">2,501</td></tr>
+    </tbody>
+  </table></div>
+  <p>行数统计的是各 crate 的 <code>src/</code> 目录或包的模块目录下的源码行，不含测试。Rust 工作区用 <code>cargo build --workspace --locked</code> 构建，共有 797 个测试。</p>
+
+  <h2>内核留给别人的事</h2>
+  <ul>
+    <li><strong>决定做什么。</strong>内核承载算法，自己不是算法。它只判定提案，不关心提案是怎么产生的。</li>
+    <li><strong>伺服控制。</strong>电机控制留在厂商的控制栈或仿真器里。内核决定指令是否下发，不管关节如何跟踪它。</li>
+    <li><strong>世界模型。</strong>内核有一个预测器槽位，并自带一个运动学外推器。学习得到的模型接入的是同一个槽位。</li>
+    <li><strong>多资源调度。</strong>整个本体只有一个运动槽。</li>
+  </ul>
+
+  <h2>本图谱的页面</h2>
+  <div class="related">
+    <a class="o" href="invariants.zh.html"><b>四条不变式</b><span>每一条在哪里被强制执行。</span></a>
+    <a class="c" href="admission.zh.html"><b>准入与执行</b><span>提案如何变成运动。</span></a>
+    <a class="c" href="rules.zh.html"><b>规则目录</b><span>随内核发布的十六条规则。</span></a>
+    <a class="c" href="world-log.zh.html"><b>世界日志与观测</b><span>唯一的记录。</span></a>
+    <a class="s" href="brains.zh.html"><b>脑的契约与原生循环</b><span>上方的接缝。</span></a>
+    <a class="s" href="adapters.zh.html"><b>适配器与能力</b><span>下方的接缝。</span></a>
+    <a class="s" href="protocol.zh.html"><b>边界协议与 SDK</b><span>线上协议。</span></a>
+    <a class="s" href="kernel.zh.html"><b>内核装配</b><span>插件、纤程与配置档。</span></a>
+  </div>
+  <p class="foot">OpenEmbodied Harness Atlas。本图谱依据本仓库的源码写成；页面与代码不一致时，以代码为准。</p>
+</main>
+<nav class="rail" aria-label="本页目录"></nav>
+</div>
+<script src="atlas.js"></script>
+</body>
+</html>
